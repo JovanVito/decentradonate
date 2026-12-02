@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+
 import 'forum_conversations.dart';
 import 'main.dart';
+import 'impact_theme.dart';
 
 class WalletPage extends StatefulWidget {
   const WalletPage({super.key});
@@ -15,15 +17,25 @@ class _WalletPageState extends State<WalletPage> {
   int donationLimit = 10;
   late Future<List<dynamic>> f = _load();
   Future<List<dynamic>> _load() => Future.wait([
-        sb.rpc('mobile_balance'),
-        sb.from('mobile_topups').select().order('created_at', ascending: false).limit(10),
-        sb.from('mobile_donations').select('amount, created_at, campaigns:mobile_campaigns(title)').eq('donor_id', sb.auth.currentUser!.id).order('created_at', ascending: false).order('id', ascending: false).limit(donationLimit + 1),
-      ]);
+    sb.rpc('mobile_balance'),
+    sb
+        .from('mobile_topups')
+        .select()
+        .order('created_at', ascending: false)
+        .limit(10),
+    sb
+        .from('mobile_donations')
+        .select('amount, created_at, campaigns:mobile_campaigns(title)')
+        .eq('donor_id', sb.auth.currentUser!.id)
+        .order('created_at', ascending: false)
+        .order('id', ascending: false)
+        .limit(donationLimit + 1),
+  ]);
 
   Future<void> topup(int amount) async {
-    final added = await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) => TopupMethodPage(amount: amount),
-    ));
+    final added = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => TopupMethodPage(amount: amount)),
+    );
     if (mounted && added == true) {
       setState(() => f = _load());
       toast(context, 'Saldo aplikasi bertambah ${rp(amount)}.');
@@ -32,42 +44,80 @@ class _WalletPageState extends State<WalletPage> {
 
   @override
   Widget build(BuildContext context) => FutureBuilder<List<dynamic>>(
-        future: f,
-        builder: (_, s) {
-          if (s.hasError) return LoadError(onRetry: () => setState(() => f = _load()));
-              if (!s.hasData) return const Center(child: CircularProgressIndicator());
-          final balance = s.data![0] as num, tops = s.data![1] as List, dons = s.data![2] as List;
-          return ListView(padding: const EdgeInsets.all(16), children: [
-            Card(child: ListTile(title: const Text('Saldo aplikasi'), subtitle: Text(rp(balance), style: Theme.of(context).textTheme.headlineSmall))),
-            const ListTile(
-              leading: Icon(Icons.favorite, color: Colors.pink),
-              title: Text('Riwayat donasi'),
+    future: f,
+    builder: (_, s) {
+      if (s.hasError)
+        return LoadError(onRetry: () => setState(() => f = _load()));
+      if (!s.hasData) return const Center(child: CircularProgressIndicator());
+      final balance = s.data![0] as num,
+          tops = s.data![1] as List,
+          dons = s.data![2] as List;
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          ImpactPanel(
+            color: ImpactTheme.mint,
+            children: [
+              const Text('Saldo siap donasi'),
+              Text(
+                rp(balance),
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+          const ListTile(
+            leading: Icon(Icons.favorite, color: Colors.pink),
+            title: Text('Riwayat donasi'),
+          ),
+          if (dons.isEmpty) const ListTile(title: Text('Belum ada donasi.')),
+          for (final d in dons.take(donationLimit))
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.favorite, color: Colors.pink),
+              title: Text(rp(d['amount'])),
+              subtitle: Text(d['campaigns']?['title'] as String? ?? 'Campaign'),
+              trailing: Text(
+                DateFormat(
+                  'dd/MM/yy',
+                ).format(DateTime.parse(d['created_at'] as String).toLocal()),
+              ),
             ),
-            if (dons.isEmpty) const ListTile(title: Text('Belum ada donasi.')),
-            for (final d in dons.take(donationLimit))
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.favorite, color: Colors.pink),
-                title: Text(rp(d['amount'])),
-                subtitle: Text(d['campaigns']?['title'] as String? ?? 'Campaign'),
-                trailing: Text(DateFormat('dd/MM/yy').format(DateTime.parse(d['created_at'] as String).toLocal())),
-              ),
-            if (dons.length > donationLimit)
-              TextButton(
-                onPressed: () => setState(() {
-                  donationLimit += 10;
-                  f = _load();
-                }),
-                child: const Text('Lihat donasi lainnya'),
-              ),
-            const Divider(height: 32),
-            Wrap(spacing: 8, children: [for (final a in [10000, 50000, 100000, 500000]) ActionChip(label: Text('Top up ${rp(a)}'), onPressed: () => topup(a))]),
-            const Divider(height: 32),
-            const Text('Riwayat Top Up', style: TextStyle(fontWeight: FontWeight.bold)),
-            for (final t in tops) ListTile(dense: true, leading: const Icon(Icons.add_circle, color: Colors.green), title: Text(rp(t['amount'])), subtitle: Text('${t['created_at']}'.substring(0, 16))),
-          ]);
-        },
+          if (dons.length > donationLimit)
+            TextButton(
+              onPressed: () => setState(() {
+                donationLimit += 10;
+                f = _load();
+              }),
+              child: const Text('Lihat donasi lainnya'),
+            ),
+          const Divider(height: 32),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final a in [10000, 50000, 100000, 500000])
+                ActionChip(
+                  label: Text('Top up ${rp(a)}'),
+                  onPressed: () => topup(a),
+                ),
+            ],
+          ),
+          const Divider(height: 32),
+          const Text(
+            'Riwayat Top Up',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          for (final t in tops)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.add_circle, color: Colors.green),
+              title: Text(rp(t['amount'])),
+              subtitle: Text('${t['created_at']}'.substring(0, 16)),
+            ),
+        ],
       );
+    },
+  );
 }
 
 enum TopupMethod {

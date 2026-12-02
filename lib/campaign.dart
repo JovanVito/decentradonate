@@ -1,11 +1,14 @@
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'main.dart';
 import 'donation_amount.dart';
+import 'impact_theme.dart';
 
 const _campaignCoverBucket = 'mobile-campaign-covers';
 const _maxCampaignCoverBytes = 5 * 1024 * 1024;
@@ -64,100 +67,281 @@ Future<List<Map<String, dynamic>>> _withCampaignCovers(List<Map<String, dynamic>
 }
 
 class CampaignList extends StatefulWidget {
-  const CampaignList({super.key, this.fundraising = false, this.onDonation});
+  const CampaignList({
+    super.key,
+    this.fundraising = false,
+    this.onDonation,
+    this.openWallet,
+  });
 
   final bool fundraising;
   final VoidCallback? onDonation;
+  final VoidCallback? openWallet;
+
   @override
   State<CampaignList> createState() => _CampaignListState();
 }
 
+enum _CampaignFilter { all, active, owned }
+
 class _CampaignListState extends State<CampaignList> {
-  bool mineOnly = false;
-  late Future<List<dynamic>> f = _load();
-  Future<List<dynamic>> _load() async => _withCampaignCovers(
-    await sb.from('mobile_campaigns').select().order('created_at', ascending: false),
-  );
+  _CampaignFilter filter = _CampaignFilter.all;
+  String search = '';
+  late Future<List<Map<String, dynamic>>> campaigns = loadCampaigns();
+  late Future<num> balance = loadBalance();
+
+  Future<num> loadBalance() async => await sb.rpc('mobile_balance') as num;
+
+  Future<List<Map<String, dynamic>>> loadCampaigns() async {
+    final rows = await sb
+        .from('mobile_campaigns')
+        .select()
+        .order('created_at', ascending: false);
+    return _withCampaignCovers(rows);
+  }
+
+  Future<void> refresh() async {
+    setState(() {
+      campaigns = loadCampaigns();
+      balance = loadBalance();
+    });
+    try {
+      await Future.wait<Object>([campaigns, balance]);
+    } on Exception {
+      // The two panels display their own retry actions.
+    }
+  }
 
   Future<void> openCampaign(String id) async {
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => CampaignDetail(id: id, onDonation: widget.onDonation),
-    ));
-    if (mounted) setState(() => f = _load());
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CampaignDetail(id: id, onDonation: widget.onDonation),
+      ),
+    );
+    if (mounted) await refresh();
+  }
+
+  Future<void> createCampaign() async {
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const CreateCampaign()));
+    if (mounted) await refresh();
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: !widget.fundraising ? null : FloatingActionButton.extended(
-          icon: const Icon(Icons.add),
-          label: const Text('Galang Dana'),
-          onPressed: () async {
-            await Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateCampaign()));
-            if (mounted) setState(() => f = _load());
-          },
-        ),
-        body: RefreshIndicator(
-          onRefresh: () async => setState(() => f = _load()),
-          child: FutureBuilder<List<dynamic>>(
-            future: f,
-            builder: (_, s) {
-              return ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.only(bottom: 88),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final activeFilter = !widget.fundraising && filter == _CampaignFilter.owned
+        ? _CampaignFilter.all
+        : filter;
+    final user = sb.auth.currentUser?.id;
+    return RefreshIndicator(
+      onRefresh: refresh,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
+            children: [
+              ImpactPanel(
                 children: [
-                if (s.hasError) LoadError(onRetry: () => setState(() => f = _load())),
-                if (s.connectionState == ConnectionState.waiting && !s.hasData)
-                  const LinearProgressIndicator(),
-                if (widget.fundraising)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: FilterChip(
-                        label: const Text('Campaign saya'),
-                        selected: mineOnly,
-                        onSelected: (selected) => setState(() => mineOnly = selected),
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.account_balance_wallet_outlined,
+                        color: ImpactTheme.emerald,
+                        size: 19,
                       ),
-                    ),
+                      SizedBox(width: 8),
+                      Text('Saldo siap donasi'),
+                    ],
                   ),
-                if (widget.fundraising && mineOnly && s.hasData &&
-                    !s.data!.any((campaign) => campaign['owner_id'] == sb.auth.currentUser!.id))
-                  const ListTile(title: Text('Belum ada campaign yang kamu buat.')),
-                for (final c in s.data ?? const [])
-                  if (!widget.fundraising || !mineOnly || c['owner_id'] == sb.auth.currentUser!.id)
-                  Card(
-                    margin: const EdgeInsets.all(8),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => openCampaign(c['id'] as String),
-                      child: Column(
-                      children: [
-                        _CampaignCover(
-                          assetId: c['cover_photo'] as int?,
-                          url: c['cover_url'] as String?,
-                          height: 150,
+                  const SizedBox(height: 8),
+                  FutureBuilder<num>(
+                    future: balance,
+                    builder: (_, snapshot) {
+                      if (snapshot.hasError) {
+                        return TextButton(
+                          onPressed: () =>
+                              setState(() => balance = loadBalance()),
+                          child: const Text('Muat ulang saldo'),
+                        );
+                      }
+                      if (!snapshot.hasData) {
+                        return const LinearProgressIndicator();
+                      }
+                      return Text(
+                        rp(snapshot.requireData),
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
                         ),
-                        ListTile(
-                      title: Text(c['title']),
-                      trailing: c['status'] == 'active' && c['owner_id'] != sb.auth.currentUser!.id
-                          ? TextButton(onPressed: () => openCampaign(c['id'] as String), child: const Text('Donasi'))
-                          : const Icon(Icons.chevron_right),
-                      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        if (c['goal'] case final String goal) Text(goal),
-                        const SizedBox(height: 6),
-                        LinearProgressIndicator(value: (c['collected'] / c['target']).clamp(0.0, 1.0).toDouble()),
-                        Text('${rp(c['collected'])} / ${rp(c['target'])}${c['status'] == 'ended' ? '  •  Selesai' : ''}'),
-                      ]),
-                        ),
-                      ],
-                      ),
-                    ),
+                      );
+                    },
                   ),
-              ]);
-            },
+                  if (widget.openWallet != null) ...[
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: widget.openWallet,
+                      icon: const Icon(Icons.account_balance_wallet_outlined),
+                      label: const Text('Buka dompet'),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 20),
+              Text(
+                activeFilter == _CampaignFilter.owned
+                    ? 'Kampanye saya'
+                    : 'Jelajahi kampanye',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (widget.fundraising) ...[
+                OutlinedButton.icon(
+                  onPressed: createCampaign,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Buat kampanye'),
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextField(
+                decoration: const InputDecoration(
+                  labelText: 'Cari kampanye',
+                  prefixIcon: Icon(Icons.search),
+                ),
+                onChanged: (value) =>
+                    setState(() => search = value.trim().toLowerCase()),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final (item, label) in [
+                    (_CampaignFilter.all, 'Semua'),
+                    (_CampaignFilter.active, 'Aktif'),
+                    if (widget.fundraising)
+                      (_CampaignFilter.owned, 'Kampanye saya'),
+                  ])
+                    ChoiceChip(
+                      label: Text(label),
+                      selected: item == activeFilter,
+                      onSelected: (_) => setState(() => filter = item),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              FutureBuilder<List<Map<String, dynamic>>>(
+                future: campaigns,
+                builder: (_, snapshot) {
+                  if (snapshot.hasError) {
+                    return LoadError(
+                      onRetry: () =>
+                          setState(() => campaigns = loadCampaigns()),
+                    );
+                  }
+                  if (!snapshot.hasData) return const LinearProgressIndicator();
+                  final rows = snapshot.requireData.where((row) {
+                    final matchingFilter = switch (activeFilter) {
+                      _CampaignFilter.all => true,
+                      _CampaignFilter.active => row['status'] == 'active',
+                      _CampaignFilter.owned =>
+                        user != null && row['owner_id'] == user,
+                    };
+                    return matchingFilter &&
+                        '${row['title']} ${row['goal'] ?? ''}'
+                            .toLowerCase()
+                            .contains(search);
+                  }).toList();
+                  if (rows.isEmpty) {
+                    return const ImpactPanel(
+                      children: [Text('Tidak ada kampanye yang cocok.')],
+                    );
+                  }
+                  return Column(
+                    children: [
+                      for (final row in rows)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _CampaignTile(
+                            row: row,
+                            onOpen: () => openCampaign(row['id'] as String),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
           ),
         ),
-      );
+      ),
+    );
+  }
+}
+
+class _CampaignTile extends StatelessWidget {
+  const _CampaignTile({required this.row, required this.onOpen});
+  final Map<String, dynamic> row;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final ended = row['status'] == 'ended';
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _CampaignCover(
+            assetId: row['cover_photo'] as int?,
+            url: row['cover_url'] as String?,
+            height: 164,
+          ),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  ended ? 'Selesai' : 'Penggalangan aktif',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: ImpactTheme.emerald,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  row['title'] as String,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (row['goal'] case final String goal) ...[
+                  const SizedBox(height: 4),
+                  Text(goal, maxLines: 2, overflow: TextOverflow.ellipsis),
+                ],
+                const SizedBox(height: 12),
+                Text('${rp(row['collected'])} dari ${rp(row['target'])}'),
+                const SizedBox(height: 8),
+                ImpactProgress(
+                  collected: row['collected'] as num,
+                  target: row['target'] as num,
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: onOpen,
+                  icon: const Icon(Icons.arrow_forward),
+                  label: const Text('Lihat kampanye'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _CampaignCover extends StatelessWidget {
@@ -197,8 +381,12 @@ class CreateCampaign extends StatefulWidget {
 }
 
 class _CreateCampaignState extends State<CreateCampaign> {
-  final title = TextEditingController(), desc = TextEditingController(), target = TextEditingController();
-  final rows = <List<TextEditingController>>[[TextEditingController(), TextEditingController()]];
+  final title = TextEditingController(),
+      desc = TextEditingController(),
+      target = TextEditingController();
+  final rows = <List<TextEditingController>>[
+    [TextEditingController(), TextEditingController()],
+  ];
   bool saving = false;
   bool pickingPhoto = false;
   Uint8List? coverBytes;
@@ -256,35 +444,57 @@ class _CreateCampaignState extends State<CreateCampaign> {
   Future<void> save() async {
     if (saving || pickingPhoto) return;
     final t = int.tryParse(target.text) ?? 0;
-    final allocs = [for (final r in rows) if (r[0].text.isNotEmpty) {'label': r[0].text, 'amount': int.tryParse(r[1].text) ?? 0}];
+    final allocs = [
+      for (final r in rows)
+        if (r[0].text.isNotEmpty)
+          {'label': r[0].text, 'amount': int.tryParse(r[1].text) ?? 0},
+    ];
     final sum = allocs.fold<int>(0, (a, b) => a + (b['amount'] as int));
-    if (t <= 0 || title.text.isEmpty) return toast(context, 'Judul dan target wajib diisi');
-    if (sum != t) return toast(context, 'Total alokasi (${rp(sum)}) harus sama dengan target (${rp(t)})');
+    if (t <= 0 || title.text.isEmpty)
+      return toast(context, 'Judul dan target wajib diisi');
+    if (sum != t)
+      return toast(
+        context,
+        'Total alokasi (${rp(sum)}) harus sama dengan target (${rp(t)})',
+      );
     final campaignTitle = title.text.trim();
     final description = desc.text.trim();
     final path = coverPath;
     setState(() => saving = true);
     try {
       if (path != null && !coverUploaded) {
-        await sb.storage.from(_campaignCoverBucket).uploadBinary(
-          path,
-          coverBytes!,
-          fileOptions: FileOptions(contentType: coverMime),
-        );
+        await sb.storage
+            .from(_campaignCoverBucket)
+            .uploadBinary(
+              path,
+              coverBytes!,
+              fileOptions: FileOptions(contentType: coverMime),
+            );
         coverUploaded = true;
       }
-      await sb.rpc('mobile_publish_campaign', params: {
-        'p_title': campaignTitle,
-        'p_description': description,
-        'p_target': t,
-        'p_allocations': allocs,
-        'p_cover_path': path,
-      });
+      await sb.rpc(
+        'mobile_publish_campaign',
+        params: {
+          'p_title': campaignTitle,
+          'p_description': description,
+          'p_target': t,
+          'p_allocations': allocs,
+          'p_cover_path': path,
+        },
+      );
       if (mounted) Navigator.pop(context);
     } on StorageException {
-      if (mounted) toast(context, 'Foto gagal diunggah. Periksa koneksi atau pilih foto lain.');
+      if (mounted)
+        toast(
+          context,
+          'Foto gagal diunggah. Periksa koneksi atau pilih foto lain.',
+        );
     } catch (_) {
-      if (mounted) toast(context, 'Campaign gagal diterbitkan. Periksa isian dan coba lagi.');
+      if (mounted)
+        toast(
+          context,
+          'Campaign gagal diterbitkan. Periksa isian dan coba lagi.',
+        );
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -292,15 +502,20 @@ class _CreateCampaignState extends State<CreateCampaign> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-      canPop: !saving,
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Buat Campaign')),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
+    canPop: !saving,
+    child: Scaffold(
+      appBar: AppBar(title: const Text('Buat Campaign')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
           if (coverBytes case final Uint8List bytes)
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
               child: Image.memory(
-                bytes, height: 170, width: double.infinity, fit: BoxFit.cover,
+                bytes,
+                height: 170,
+                width: double.infinity,
+                fit: BoxFit.cover,
                 semanticLabel: 'Pratinjau foto campaign',
               ),
             ),
@@ -310,7 +525,9 @@ class _CreateCampaignState extends State<CreateCampaign> {
               OutlinedButton.icon(
                 onPressed: saving || pickingPhoto ? null : chooseCover,
                 icon: const Icon(Icons.add_photo_alternate_outlined),
-                label: Text(coverBytes == null ? 'Pilih foto campaign' : 'Ganti foto'),
+                label: Text(
+                  coverBytes == null ? 'Pilih foto campaign' : 'Ganti foto',
+                ),
               ),
               if (coverBytes != null)
                 TextButton(
@@ -319,22 +536,91 @@ class _CreateCampaignState extends State<CreateCampaign> {
                 ),
             ],
           ),
-          TextField(controller: title, decoration: const InputDecoration(labelText: 'Judul')),
-          TextField(controller: desc, maxLines: 3, decoration: const InputDecoration(labelText: 'Deskripsi')),
-          TextField(controller: target, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Target dana (Rp)')),
+          const SizedBox(height: 12),
+          ImpactPanel(
+            children: [
+              Text(
+                'Detail kampanye',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: title,
+                decoration: const InputDecoration(labelText: 'Judul'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: desc,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Deskripsi'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: target,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Target dana (Rp)',
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 16),
-          const Text('Rencana Alokasi Dana (terlihat publik)', style: TextStyle(fontWeight: FontWeight.bold)),
+          const Text(
+            'Rencana Alokasi Dana (terlihat publik)',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
           for (final r in rows)
-            Row(children: [
-              Expanded(flex: 3, child: TextField(controller: r[0], decoration: const InputDecoration(labelText: 'Peruntukan'))),
-              const SizedBox(width: 8),
-              Expanded(flex: 2, child: TextField(controller: r[1], keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Rp'))),
-            ]),
-          TextButton.icon(icon: const Icon(Icons.add), label: const Text('Tambah pos'), onPressed: () => setState(() => rows.add([TextEditingController(), TextEditingController()]))),
-          FilledButton(onPressed: saving || pickingPhoto ? null : save, child: Text(saving ? 'Menerbitkan…' : 'Terbitkan')),
-        ]),
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: r[0],
+                    decoration: const InputDecoration(labelText: 'Peruntukan'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: r[1],
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Rp'),
+                  ),
+                ),
+              ],
+            ),
+          TextButton.icon(
+            icon: const Icon(Icons.add),
+            label: const Text('Tambah pos'),
+            onPressed: () => setState(
+              () =>
+                  rows.add([TextEditingController(), TextEditingController()]),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const ImpactPanel(
+            color: ImpactTheme.mint,
+            children: [
+              Text(
+                'Pelaporan penyelesaian',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              SizedBox(height: 6),
+              Text(
+                'Setelah kampanye diakhiri, unggah foto penyaluran dari kamera bersama lokasi GPS melalui halaman detail.',
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: saving || pickingPhoto ? null : save,
+            child: Text(saving ? 'Menerbitkan…' : 'Terbitkan kampanye'),
+          ),
+        ],
       ),
-      );
+    ),
+  );
 }
 
 class CampaignDetail extends StatefulWidget {
@@ -350,23 +636,40 @@ class _CampaignDetailState extends State<CampaignDetail> {
   bool uploadingCover = false;
   late Future<List<dynamic>> f = _load();
   Future<List<dynamic>> _load() => Future.wait([
-        _loadCampaign(),
-        sb.from('mobile_allocations').select().eq('campaign_id', widget.id),
-        _loadProofs(),
-        sb.from('mobile_donations').select('amount, created_at, profiles:mobile_profiles(name)').eq('campaign_id', widget.id).order('created_at', ascending: false),
-      ]);
+    _loadCampaign(),
+    sb.from('mobile_allocations').select().eq('campaign_id', widget.id),
+    _loadProofs(),
+    sb
+        .from('mobile_donations')
+        .select('amount, created_at, profiles:mobile_profiles(name)')
+        .eq('campaign_id', widget.id)
+        .order('created_at', ascending: false),
+  ]);
   Future<Map<String, dynamic>> _loadCampaign() async {
-    final campaign = await sb.from('mobile_campaigns').select().eq('id', widget.id).single();
+    final campaign = await sb
+        .from('mobile_campaigns')
+        .select()
+        .eq('id', widget.id)
+        .single();
     return (await _withCampaignCovers([campaign])).single;
   }
+
   Future<List<Map<String, dynamic>>> _loadProofs() async {
-    final rows = await sb.from('mobile_proofs').select()
-        .eq('campaign_id', widget.id).order('created_at');
-    return Future.wait(rows.map((row) async => {
-      ...row,
-      'signed_url': await sb.storage.from('mobile-proofs')
-          .createSignedUrl(row['image_url'] as String, 3600),
-    }));
+    final rows = await sb
+        .from('mobile_proofs')
+        .select()
+        .eq('campaign_id', widget.id)
+        .order('created_at');
+    return Future.wait(
+      rows.map(
+        (row) async => {
+          ...row,
+          'signed_url': await sb.storage
+              .from('mobile-proofs')
+              .createSignedUrl(row['image_url'] as String, 3600),
+        },
+      ),
+    );
   }
 
   void reload() {
@@ -381,15 +684,17 @@ class _CampaignDetailState extends State<CampaignDetail> {
       final photo = await _pickCampaignCover();
       if (!mounted || photo == null) return;
       draft = _newCampaignCoverPath(photo.extension);
-      await sb.storage.from(_campaignCoverBucket).uploadBinary(
-        draft,
-        photo.bytes,
-        fileOptions: FileOptions(contentType: photo.mime),
+      await sb.storage
+          .from(_campaignCoverBucket)
+          .uploadBinary(
+            draft,
+            photo.bytes,
+            fileOptions: FileOptions(contentType: photo.mime),
+          );
+      final previous = await sb.rpc<String?>(
+        'mobile_replace_campaign_cover',
+        params: {'p_campaign': widget.id, 'p_cover_path': draft},
       );
-      final previous = await sb.rpc<String?>('mobile_replace_campaign_cover', params: {
-        'p_campaign': widget.id,
-        'p_cover_path': draft,
-      });
       draft = null;
       if (previous != null) await _removeUnattachedCampaignCover(previous);
       if (!mounted) return;
@@ -399,13 +704,17 @@ class _CampaignDetailState extends State<CampaignDetail> {
       if (mounted) toast(context, error.message);
     } catch (_) {
       if (draft != null) await _removeUnattachedCampaignCover(draft);
-      if (mounted) toast(context, 'Foto gagal disimpan. Periksa koneksi dan mode akun, lalu coba lagi.');
+      if (mounted)
+        toast(
+          context,
+          'Foto gagal disimpan. Periksa koneksi dan mode akun, lalu coba lagi.',
+        );
     } finally {
       if (mounted) setState(() => uploadingCover = false);
     }
   }
 
-  Future<void> donate() async {
+  Future<void> donate(String campaignTitle) async {
     if (donating) return;
     setState(() => donating = true);
     try {
@@ -413,35 +722,47 @@ class _CampaignDetailState extends State<CampaignDetail> {
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
-        builder: (_) => const DonationAmountSheet(),
+        builder: (_) => DonationAmountSheet(campaignTitle: campaignTitle),
       );
       if (!mounted || amt == null) return;
-      await sb.rpc('mobile_donate', params: {'p_campaign': widget.id, 'p_amount': amt});
+      await sb.rpc(
+        'mobile_donate',
+        params: {'p_campaign': widget.id, 'p_amount': amt},
+      );
       widget.onDonation?.call();
       if (!mounted) return;
       reload();
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Row(children: [
-            const Icon(Icons.favorite, color: Colors.pinkAccent),
-            const SizedBox(width: 6),
-            const Text('+1', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(width: 12),
-            Expanded(child: Text('Donasi ${rp(amt)} berhasil.')),
-          ]),
-        ));
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Row(
+              children: [
+                const Icon(Icons.favorite, color: Colors.pinkAccent),
+                const SizedBox(width: 6),
+                const Text('+1', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(width: 12),
+                Expanded(child: Text('Donasi ${rp(amt)} berhasil.')),
+              ],
+            ),
+          ),
+        );
     } on PostgrestException catch (error) {
       if (mounted) {
         toast(context, switch (error.message) {
           'Saldo tidak cukup' => 'Saldo tidak cukup. Tambah saldo di Dompet.',
-          'Campaign tidak dapat menerima donasi' => 'Campaign ini tidak dapat menerima donasi.',
+          'Campaign tidak dapat menerima donasi' =>
+            'Campaign ini tidak dapat menerima donasi.',
           _ => 'Donasi gagal diproses. Periksa riwayat sebelum mencoba lagi.',
         });
       }
     } catch (_) {
-      if (mounted) toast(context, 'Status donasi belum diketahui. Periksa riwayat sebelum mencoba lagi.');
+      if (mounted)
+        toast(
+          context,
+          'Status donasi belum diketahui. Periksa riwayat sebelum mencoba lagi.',
+        );
     } finally {
       if (mounted) setState(() => donating = false);
     }
@@ -453,25 +774,45 @@ class _CampaignDetailState extends State<CampaignDetail> {
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Bukti Penyaluran'),
-        content: TextField(controller: note, decoration: const InputDecoration(labelText: 'Keterangan')),
-        actions: [TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Ambil Foto + GPS'))],
+        content: TextField(
+          controller: note,
+          decoration: const InputDecoration(labelText: 'Keterangan'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Ambil Foto + GPS'),
+          ),
+        ],
       ),
     );
     if (ok != true) return;
     try {
       var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) throw 'Izin lokasi wajib untuk bukti';
+      if (perm == LocationPermission.denied)
+        perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever)
+        throw 'Izin lokasi wajib untuk bukti';
       // Wajib kamera (bukan galeri) agar foto diambil di lokasi saat itu
-      final img = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 70);
+      final img = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        imageQuality: 70,
+      );
       if (img == null) return;
-      final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high);
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      );
       if (pos.isMocked) throw 'Lokasi palsu (mock GPS) terdeteksi';
       final path = '${widget.id}/${DateTime.now().millisecondsSinceEpoch}.jpg';
       await sb.storage.from('mobile-proofs').upload(path, File(img.path));
       await sb.from('mobile_proofs').insert({
-        'campaign_id': widget.id, 'user_id': sb.auth.currentUser!.id, 'note': note.text,
-        'image_url': path, 'lat': pos.latitude, 'lng': pos.longitude,
+        'campaign_id': widget.id,
+        'user_id': sb.auth.currentUser!.id,
+        'note': note.text,
+        'image_url': path,
+        'lat': pos.latitude,
+        'lng': pos.longitude,
       });
       reload();
     } catch (e) {
@@ -481,57 +822,158 @@ class _CampaignDetailState extends State<CampaignDetail> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Detail Campaign')),
-        body: FutureBuilder<List<dynamic>>(
-          future: f,
-          builder: (_, s) {
-            if (s.hasError) return LoadError(onRetry: () => setState(() => f = _load()));
-              if (!s.hasData) return const Center(child: CircularProgressIndicator());
-            final c = s.data![0] as Map, allocs = s.data![1] as List, proofs = s.data![2] as List, dons = s.data![3] as List;
-            final mine = c['owner_id'] == sb.auth.currentUser!.id, ended = c['status'] == 'ended';
-            return ListView(padding: const EdgeInsets.all(16), children: [
-              _CampaignCover(
+    appBar: AppBar(title: const Text('Detail Campaign')),
+    body: FutureBuilder<List<dynamic>>(
+      future: f,
+      builder: (_, s) {
+        if (s.hasError)
+          return LoadError(onRetry: () => setState(() => f = _load()));
+        if (!s.hasData) return const Center(child: CircularProgressIndicator());
+        final c = s.data![0] as Map,
+            allocs = s.data![1] as List,
+            proofs = s.data![2] as List,
+            dons = s.data![3] as List;
+        final mine = c['owner_id'] == sb.auth.currentUser!.id,
+            ended = c['status'] == 'ended';
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: _CampaignCover(
                 assetId: c['cover_photo'] as int?,
                 url: c['cover_url'] as String?,
-                height: 210,
+                height: 240,
               ),
-              if (mine)
-                OutlinedButton.icon(
-                  onPressed: uploadingCover ? null : changeCover,
-                  icon: const Icon(Icons.add_photo_alternate_outlined),
-                  label: Text(uploadingCover ? 'Mengunggah foto…' :
-                      c['cover_object_path'] == null ? 'Unggah foto campaign' : 'Ganti foto campaign'),
+            ),
+            const SizedBox(height: 16),
+            if (ended) const Text('Kampanye selesai'),
+            if (mine)
+              OutlinedButton.icon(
+                onPressed: uploadingCover ? null : changeCover,
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                label: Text(
+                  uploadingCover
+                      ? 'Mengunggah foto…'
+                      : c['cover_object_path'] == null
+                      ? 'Unggah foto campaign'
+                      : 'Ganti foto campaign',
                 ),
-              Text(c['title'], style: Theme.of(context).textTheme.titleLarge),
-              if (c['goal'] case final String goal) Text(goal, style: Theme.of(context).textTheme.titleMedium),
-              Text(c['description'] ?? ''),
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: (c['collected'] / c['target']).clamp(0.0, 1.0).toDouble()),
-              Text('Terkumpul ${rp(c['collected'])} dari ${rp(c['target'])}'),
-              const SizedBox(height: 8),
-              if (!ended && !mine) FilledButton.icon(
+              ),
+            Text(c['title'], style: Theme.of(context).textTheme.titleLarge),
+            if (c['goal'] case final String goal)
+              Text(goal, style: Theme.of(context).textTheme.titleMedium),
+            Text(c['description'] ?? ''),
+            const SizedBox(height: 8),
+            ImpactPanel(
+              color: ImpactTheme.mint,
+              children: [
+                const Text('Dana terkumpul'),
+                Text(
+                  rp(c['collected']),
+                  style: Theme.of(context).textTheme.headlineSmall
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                Text('Target ${rp(c['target'])}'),
+                const SizedBox(height: 12),
+                ImpactProgress(
+                  collected: c['collected'] as num,
+                  target: c['target'] as num,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (!ended && !mine)
+              FilledButton.icon(
                 icon: const Icon(Icons.favorite),
                 label: Text(donating ? 'Memproses…' : 'Donasi'),
-                onPressed: donating ? null : donate,
+                onPressed: donating ? null : () => donate(c['title'] as String),
               ),
-              if (!ended && mine) OutlinedButton(onPressed: () async { await sb.rpc('mobile_end_campaign', params: {'p_campaign': widget.id}); reload(); }, child: const Text('Akhiri Campaign')),
-              if (ended && mine) FilledButton.icon(icon: const Icon(Icons.location_on), label: const Text('Unggah Bukti (wajib)'), onPressed: uploadProof),
-              const Divider(height: 32),
-              const Text('Alokasi Dana', style: TextStyle(fontWeight: FontWeight.bold)),
-              for (final a in allocs) ListTile(dense: true, title: Text(a['label']), trailing: Text(rp(a['amount']))),
-              const Divider(height: 32),
-              const Text('Bukti Penyaluran', style: TextStyle(fontWeight: FontWeight.bold)),
-              if (ended && proofs.isEmpty) const Card(color: Color(0xFFFFE0B2), child: ListTile(leading: Icon(Icons.warning), title: Text('Penggalang belum mengunggah bukti'))),
-              for (final p in proofs)
-                Card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Image.network(p['signed_url'], errorBuilder: (context, error, stackTrace) => const Text('Foto bukti gagal dimuat'), height: 200, width: double.infinity, fit: BoxFit.cover),
-                  ListTile(title: Text(p['note'] ?? ''), subtitle: Text('GPS: ${p['lat'].toStringAsFixed(5)}, ${p['lng'].toStringAsFixed(5)}\n${'${p['created_at']}'.substring(0, 16)}')),
-                ])),
-              const Divider(height: 32),
-              const Text('Daftar Donatur', style: TextStyle(fontWeight: FontWeight.bold)),
-              for (final d in dons) ListTile(dense: true, title: Text(d['profiles']?['name'] ?? 'Anonim'), trailing: Text(rp(d['amount']))),
-            ]);
-          },
-        ),
-      );
+            if (!ended && mine)
+              OutlinedButton(
+                onPressed: () async {
+                  await sb.rpc(
+                    'mobile_end_campaign',
+                    params: {'p_campaign': widget.id},
+                  );
+                  reload();
+                },
+                child: const Text('Akhiri Campaign'),
+              ),
+            if (ended && mine)
+              FilledButton.icon(
+                icon: const Icon(Icons.location_on),
+                label: const Text('Unggah Bukti (wajib)'),
+                onPressed: uploadProof,
+              ),
+            const Divider(height: 32),
+            ImpactPanel(
+              children: [
+                const Text(
+                  'Rencana alokasi dana',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                if (allocs.isEmpty) const Text('Belum ada rencana alokasi.'),
+                for (final a in allocs)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(a['label']),
+                    trailing: Text(rp(a['amount'])),
+                  ),
+              ],
+            ),
+            const Divider(height: 32),
+            const Text(
+              'Bukti Penyaluran',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            if (!ended && proofs.isEmpty)
+              const Text('Bukti foto dan lokasi tersedia setelah diunggah penggalang.'),
+            if (ended && proofs.isEmpty)
+              const Card(
+                color: Color(0xFFFFE0B2),
+                child: ListTile(
+                  leading: Icon(Icons.warning),
+                  title: Text('Penggalang belum mengunggah bukti'),
+                ),
+              ),
+            for (final p in proofs)
+              Card(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Image.network(
+                      p['signed_url'],
+                      errorBuilder: (context, error, stackTrace) =>
+                          const Text('Foto bukti gagal dimuat'),
+                      height: 200,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.location_on_outlined),
+                      title: Text(p['note'] ?? ''),
+                      subtitle: Text(
+                        'GPS: ${p['lat'].toStringAsFixed(5)}, ${p['lng'].toStringAsFixed(5)}\n${'${p['created_at']}'.substring(0, 16)}',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            const Divider(height: 32),
+            const Text(
+              'Daftar Donatur',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            for (final d in dons)
+              ListTile(
+                dense: true,
+                title: Text(d['profiles']?['name'] ?? 'Anonim'),
+                trailing: Text(rp(d['amount'])),
+              ),
+          ],
+        );
+      },
+    ),
+  );
 }

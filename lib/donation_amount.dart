@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'main.dart';
+import 'impact_theme.dart';
 
 const minimumDonation = 5000;
 
 class DonationAmountSheet extends StatefulWidget {
-  const DonationAmountSheet({super.key});
+  const DonationAmountSheet({super.key, this.campaignTitle});
+  final String? campaignTitle;
 
   @override
   State<DonationAmountSheet> createState() => _DonationAmountSheetState();
@@ -31,12 +33,31 @@ class _DonationAmountSheetState extends State<DonationAmountSheet> {
     final valid = value != null && value >= minimumDonation;
     return SafeArea(
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          20 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Pilih nominal donasi', style: Theme.of(context).textTheme.titleLarge),
-            const Text('Donasi diambil dari saldo aplikasi.'),
+            Text(
+              'Pilih nominal donasi',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            ImpactPanel(
+              color: ImpactTheme.mint,
+              children: [
+                if (widget.campaignTitle case final title?)
+                  Text(
+                    title,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                const Text('Donasi diambil dari saldo aplikasi.'),
+              ],
+            ),
             const SizedBox(height: 16),
             Wrap(
               spacing: 8,
@@ -65,7 +86,10 @@ class _DonationAmountSheetState extends State<DonationAmountSheet> {
                 autofocus: true,
                 controller: customAmount,
                 keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(9)],
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(9),
+                ],
                 decoration: InputDecoration(
                   labelText: 'Nominal donasi',
                   prefixText: 'Rp ',
@@ -75,6 +99,13 @@ class _DonationAmountSheetState extends State<DonationAmountSheet> {
               ),
             ],
             const SizedBox(height: 16),
+            if (valid) ...[
+              Text(
+                'Total donasi: ${rp(value)}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+            ],
             FilledButton.icon(
               onPressed: valid ? () => Navigator.of(context).pop(value) : null,
               icon: const Icon(Icons.favorite),

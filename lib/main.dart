@@ -3,30 +3,47 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'campaign.dart';
 import 'wallet_community.dart';
 import 'local_notes.dart';
 import 'password_reset.dart';
 import 'profile.dart';
+import 'impact_theme.dart';
+
 final sb = Supabase.instance.client;
-String rp(num n) => NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0).format(n);
-void toast(BuildContext c, String m) => ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
+String rp(num n) => NumberFormat.currency(
+  locale: 'id_ID',
+  symbol: 'Rp ',
+  decimalDigits: 0,
+).format(n);
+void toast(BuildContext c, String m) =>
+    ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m)));
 
 const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-const supabasePublishableKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+const supabasePublishableKey = String.fromEnvironment(
+  'SUPABASE_PUBLISHABLE_KEY',
+);
 const emailConfirmationUrl = 'com.donasitransparan.mobile://auth-callback';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (supabaseUrl.isEmpty || supabasePublishableKey.isEmpty) {
-    throw StateError('SUPABASE_URL dan SUPABASE_PUBLISHABLE_KEY wajib diisi dengan --dart-define');
+    throw StateError(
+      'SUPABASE_URL dan SUPABASE_PUBLISHABLE_KEY wajib diisi dengan --dart-define',
+    );
   }
-  await Supabase.initialize(url: supabaseUrl, publishableKey: supabasePublishableKey);
-  runApp(MaterialApp(
-    title: 'Donasi Transparan',
-    theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
-    home: const AuthGate(),
-  ));
+  await Supabase.initialize(
+    url: supabaseUrl,
+    publishableKey: supabasePublishableKey,
+  );
+  runApp(
+    MaterialApp(
+      title: 'Decentradonate',
+      theme: ImpactTheme.light,
+      home: const AuthGate(),
+    ),
+  );
 }
 
 class AuthGate extends StatefulWidget {
@@ -188,9 +205,12 @@ class _HomeState extends State<Home> {
   Future<void> refreshDonationCount() async {
     final request = ++countRequest;
     try {
-      final count = await sb.from('mobile_donations').count(CountOption.exact)
+      final count = await sb
+          .from('mobile_donations')
+          .count(CountOption.exact)
           .eq('donor_id', sb.auth.currentUser!.id);
-      if (mounted && request == countRequest) setState(() => donationCount = count);
+      if (mounted && request == countRequest)
+        setState(() => donationCount = count);
     } catch (_) {
       // Keep the last known count when the network is unavailable.
     }
@@ -207,48 +227,77 @@ class _HomeState extends State<Home> {
       final savedMode = await loadAccountMode();
       if (mounted) setState(() => mode = savedMode);
     } catch (_) {
-      if (mounted) toast(context, 'Mode akun gagal dimuat. Buka Profil untuk mencoba lagi.');
+      if (mounted)
+        toast(
+          context,
+          'Mode akun gagal dimuat. Buka Profil untuk mencoba lagi.',
+        );
     }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: Text(i == 1 ? 'Forum' : 'Donasi Transparan'),
-          actions: [
-            IconButton(
-              tooltip: 'Riwayat donasi',
-              icon: Badge(
-                isLabelVisible: donationCount != null,
-                label: Text('${donationCount ?? 0}'),
-                child: const Icon(Icons.favorite, color: Colors.pink),
-              ),
-              onPressed: () {
-                setState(() => i = 2);
-                refreshDonationCount();
-              },
-            ),
-            IconButton(
-              tooltip: 'Profil (${mode.label})',
-              icon: const Icon(Icons.account_circle_outlined),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => ProfilePage(onModeChanged: (updated) => setState(() => mode = updated)),
-              )),
-            ),
-            IconButton(tooltip: 'Keluar', icon: const Icon(Icons.logout), onPressed: () => sb.auth.signOut()),
-          ],
+    appBar: AppBar(
+      title: Text(
+        const ['Decentradonate', 'Komunitas', 'Dompet', 'Catatan'][i],
+      ),
+      actions: [
+        IconButton(
+          tooltip: 'Riwayat donasi',
+          icon: Badge(
+            isLabelVisible: donationCount != null,
+            label: Text('${donationCount ?? 0}'),
+            child: const Icon(Icons.favorite, color: Colors.pink),
+          ),
+          onPressed: () {
+            setState(() => i = 2);
+            refreshDonationCount();
+          },
         ),
-        body: [
-          CampaignList(fundraising: mode == AccountMode.fundraiser, onDonation: donationAdded),
-          const CommunityPage(),
-          const WalletPage(),
-          const LocalNotesPage(),
-        ][i],
-        bottomNavigationBar: NavigationBar(selectedIndex: i, onDestinationSelected: (v) => setState(() => i = v), destinations: const [
-          NavigationDestination(icon: Icon(Icons.favorite), label: 'Campaign'),
-          NavigationDestination(icon: Icon(Icons.forum), label: 'Komunitas'),
-          NavigationDestination(icon: Icon(Icons.account_balance_wallet), label: 'Dompet'),
-          NavigationDestination(icon: Icon(Icons.note_alt), label: 'Catatan'),
-        ]),
-      );
+        IconButton(
+          tooltip: 'Profil (${mode.label})',
+          icon: const Icon(Icons.account_circle_outlined),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => ProfilePage(
+                onModeChanged: (updated) => setState(() => mode = updated),
+              ),
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Keluar',
+          icon: const Icon(Icons.logout),
+          onPressed: () => sb.auth.signOut(),
+        ),
+      ],
+    ),
+    body: [
+      CampaignList(
+        fundraising: mode == AccountMode.fundraiser,
+        onDonation: donationAdded,
+        openWallet: () => setState(() => i = 2),
+      ),
+      const CommunityPage(),
+      const WalletPage(),
+      const LocalNotesPage(),
+    ][i],
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: i,
+      onDestinationSelected: (v) => setState(() => i = v),
+      destinations: const [
+        NavigationDestination(
+          icon: Icon(Icons.grid_view_outlined),
+          selectedIcon: Icon(Icons.grid_view_rounded),
+          label: 'Beranda',
+        ),
+        NavigationDestination(icon: Icon(Icons.forum), label: 'Komunitas'),
+        NavigationDestination(
+          icon: Icon(Icons.account_balance_wallet),
+          label: 'Dompet',
+        ),
+        NavigationDestination(icon: Icon(Icons.note_alt), label: 'Catatan'),
+      ],
+    ),
+  );
 }
