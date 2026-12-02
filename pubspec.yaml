@@ -1,5 +1,5 @@
 name: donasi_transparan
-description: Aplikasi donasi transparan dengan bukti GPS.
+description: DecentraDonate, aplikasi donasi dengan bukti penyaluran GPS.
 publish_to: none
 version: 1.0.0+1
 environment:
@@ -20,3 +20,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/campaigns/
+    - assets/brand/

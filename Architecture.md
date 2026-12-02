@@ -1,4 +1,4 @@
-# Arsitektur Donasi Transparan
+# Arsitektur DecentraDonate
 
 ## Tujuan
 Aplikasi Flutter + Supabase membantu penggalang dana menerbitkan campaign, menerima donasi, dan menunjukkan bukti penyaluran berbasis foto dan GPS.

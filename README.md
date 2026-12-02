@@ -1,6 +1,6 @@
-# Donasi Transparan
+# DecentraDonate
 
-Donasi Transparan adalah aplikasi Flutter untuk menghubungkan penggalang dana dan donatur melalui campaign yang transparan. Penggalang dana dapat membuat campaign, menetapkan target dan alokasi dana, menerima donasi, lalu mengunggah bukti penyaluran berupa foto dan koordinat GPS. Donatur dapat melihat perkembangan campaign, alokasi dana, riwayat donasi, dan bukti penyaluran.
+DecentraDonate adalah aplikasi Flutter untuk menghubungkan penggalang dana dan donatur melalui kampanye yang transparan. Penggalang dana dapat membuat kampanye, menetapkan target dan alokasi dana, menerima donasi, lalu mengunggah bukti penyaluran berupa foto dan koordinat GPS. Donatur dapat melihat perkembangan kampanye, alokasi dana, riwayat donasi, dan bukti penyaluran.
 
 ## Masalah yang Diselesaikan
 
