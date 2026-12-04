@@ -6,6 +6,7 @@ DecentraDonate adalah aplikasi Flutter untuk menghubungkan penggalang dana dan d
 
 Informasi penggalangan dana, transaksi, alokasi, dan bukti penyaluran sering tersebar. Aplikasi ini menggabungkan seluruh informasi tersebut dalam satu tempat agar donatur dapat memantau campaign dan bukti penggunaan dana.
 
+
 ## Target Pengguna
 
 - Penggalang dana yang mengelola campaign sosial.
