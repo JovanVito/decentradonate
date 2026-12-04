@@ -1,5 +1,9 @@
 # DecentraDonate
 
+## Riwayat Pembaruan
+
+- **8 November 2026 — Nama aplikasi:** nama produk diperbarui dari TransparanBerbagi menjadi DecentraDonate.
+
 DecentraDonate adalah aplikasi Flutter untuk menghubungkan penggalang dana dan donatur melalui kampanye yang transparan. Penggalang dana dapat membuat kampanye, menetapkan target dan alokasi dana, menerima donasi, lalu mengunggah bukti penyaluran berupa foto dan koordinat GPS. Donatur dapat melihat perkembangan kampanye, alokasi dana, riwayat donasi, dan bukti penyaluran.
 
 ## Masalah yang Diselesaikan 
