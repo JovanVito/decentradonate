@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -805,18 +804,32 @@ class _CampaignDetailState extends State<CampaignDetail> {
       );
       if (pos.isMocked) throw 'Lokasi palsu (mock GPS) terdeteksi';
       final path = '${widget.id}/${DateTime.now().millisecondsSinceEpoch}.jpg';
-      await sb.storage.from('mobile-proofs').upload(path, File(img.path));
-      await sb.from('mobile_proofs').insert({
-        'campaign_id': widget.id,
-        'user_id': sb.auth.currentUser!.id,
-        'note': note.text,
-        'image_url': path,
-        'lat': pos.latitude,
-        'lng': pos.longitude,
-      });
+      try {
+        await sb.storage
+            .from('mobile-proofs')
+            .uploadBinary(path, await img.readAsBytes());
+        await sb.from('mobile_proofs').insert({
+          'campaign_id': widget.id,
+          'user_id': sb.auth.currentUser!.id,
+          'note': note.text.trim(),
+          'image_url': path,
+          'lat': pos.latitude,
+          'lng': pos.longitude,
+        });
+      } catch (_) {
+        try {
+          await sb.storage.from('mobile-proofs').remove([path]);
+        } catch (_) {
+          // Orphaned uploads can be removed after Storage becomes available.
+        }
+        rethrow;
+      }
       reload();
+      if (mounted) toast(context, 'Bukti penyaluran berhasil disimpan.');
     } catch (e) {
       if (mounted) toast(context, '$e');
+    } finally {
+      note.dispose();
     }
   }
 
