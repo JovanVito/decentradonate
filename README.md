@@ -2,7 +2,7 @@
 
 Donasi Transparan adalah aplikasi Flutter untuk menghubungkan penggalang dana dan donatur melalui campaign yang transparan. Penggalang dana dapat membuat campaign, menetapkan target dan alokasi dana, menerima donasi, lalu mengunggah bukti penyaluran berupa foto dan koordinat GPS. Donatur dapat melihat perkembangan campaign, alokasi dana, riwayat donasi, dan bukti penyaluran.
 
-## Masalah yang Diselesaikan
+## Masalah yang Diselesaikan 
 
 Informasi penggalangan dana, transaksi, alokasi, dan bukti penyaluran sering tersebar. Aplikasi ini menggabungkan seluruh informasi tersebut dalam satu tempat agar donatur dapat memantau campaign dan bukti penggunaan dana.
 
