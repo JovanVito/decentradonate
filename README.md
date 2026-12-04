@@ -3,6 +3,7 @@
 ## Riwayat Pembaruan
 
 - **8 November 2026 — Nama aplikasi:** nama produk diperbarui dari TransparanBerbagi menjadi DecentraDonate.
+- **15 November 2026 — Arsitektur:** dokumentasi alur antarmuka Flutter, Supabase Auth, PostgreSQL, RPC, Storage privat, dan penyimpanan catatan lokal diperbarui.
 
 DecentraDonate adalah aplikasi Flutter untuk menghubungkan penggalang dana dan donatur melalui kampanye yang transparan. Penggalang dana dapat membuat kampanye, menetapkan target dan alokasi dana, menerima donasi, lalu mengunggah bukti penyaluran berupa foto dan koordinat GPS. Donatur dapat melihat perkembangan kampanye, alokasi dana, riwayat donasi, dan bukti penyaluran.
 
@@ -33,22 +34,20 @@ Informasi penggalangan dana, transaksi, alokasi, dan bukti penyaluran sering ter
 
 ## Arsitektur
 
-Project memakai Flutter sebagai client dan Supabase sebagai backend service.
+Project memakai Flutter sebagai client dan Supabase sebagai backend service. Autentikasi mengelola sesi pengguna. UI meminta data kampanye, saldo, transaksi, dan komunitas melalui Supabase Client. Operasi saldo dan donasi menggunakan RPC agar perubahan transaksi dilakukan di database. Foto bukti disimpan dalam Storage privat, sedangkan keterangan serta koordinatnya dicatat di PostgreSQL. Catatan pribadi disimpan lokal melalui SharedPreferences.
 
 ```text
+Pengguna
+   ↓
 Flutter UI
-    │
-    ├── AuthPage / Home / Campaign / Wallet / Community
-    │
-    ├── LocalNotesController
-    │       └── LocalNoteRepository
-    │               └── SharedPreferences
-    │
-    └── Supabase Client
-            ├── Supabase Auth
-            ├── PostgreSQL
-            ├── RPC functions
-            └── Storage privat mobile-proofs
+   ├── AuthPage ───────────────→ Supabase Auth
+   ├── Home / Campaign / Wallet / Community
+   │       └── Supabase Client
+   │              ├── PostgreSQL + RLS
+   │              ├── RPC saldo dan transaksi
+   │              └── Storage privat untuk foto
+   └── LocalNotesPage
+           └── Controller → Repository → SharedPreferences
 ```
 
 ### Struktur Project
