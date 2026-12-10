@@ -5,6 +5,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import 'forum_conversations.dart';
 import 'main.dart';
@@ -441,6 +443,7 @@ class _CommunityPageState extends State<CommunityPage> {
   int nextLine = 0;
   bool sending = false;
   bool refreshing = false;
+  ({String id, String content})? pendingPost;
 
   Future<List<dynamic>> load() =>
       widget.loadPosts?.call() ??
@@ -497,16 +500,54 @@ class _CommunityPageState extends State<CommunityPage> {
   Future<void> send() async {
     final content = ctrl.text.trim();
     if (sending || content.isEmpty) return;
+    final user = sb.auth.currentUser;
+    if (user == null) {
+      toast(context, 'Masuk kembali untuk mengirim kiriman.');
+      return;
+    }
+    final request = pendingPost?.content == content
+        ? pendingPost!
+        : (id: const Uuid().v4(), content: content);
+    pendingPost = request;
     setState(() => sending = true);
     try {
-      await sb
-          .from('mobile_posts')
-          .insert({'user_id': sb.auth.currentUser!.id, 'content': content});
+      try {
+        await sb
+            .from('mobile_posts')
+            .insert({
+              'id': request.id,
+              'user_id': user.id,
+              'content': content,
+            })
+            .select('id')
+            .single();
+      } catch (_) {
+        // A lost response can happen after the insert has committed.
+        final saved = await sb
+            .from('mobile_posts')
+            .select('id')
+            .eq('id', request.id)
+            .eq('user_id', user.id)
+            .maybeSingle();
+        if (saved == null) rethrow;
+      }
+      pendingPost = null;
       if (!mounted) return;
       if (ctrl.text.trim() == content) ctrl.clear();
       setState(() => posts = load());
+    } on PostgrestException catch (error) {
+      if (!mounted) return;
+      toast(
+        context,
+        error.code == '42501'
+            ? 'Sesi tidak memiliki akses untuk mengirim kiriman. Masuk kembali.'
+            : 'Kiriman belum terkonfirmasi. Ketuk Kirim untuk memeriksa ulang.',
+      );
     } catch (_) {
-      if (mounted) toast(context, 'Kiriman gagal dikirim. Coba lagi.');
+      if (mounted) {
+        toast(context,
+            'Kiriman belum terkonfirmasi. Ketuk Kirim untuk memeriksa ulang.');
+      }
     } finally {
       if (mounted) setState(() => sending = false);
     }
