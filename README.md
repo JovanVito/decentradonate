@@ -108,6 +108,7 @@ Buat `supabase-config.json` di direktori proyek dengan `SUPABASE_URL` dan `SUPAB
 ```bash
 flutter pub get
 flutter run --dart-define-from-file=supabase-config.json
+flutter build apk --debug --dart-define-from-file=supabase-config.json
 flutter build apk --release --dart-define-from-file=supabase-config.json
 ```
 

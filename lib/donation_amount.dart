@@ -7,8 +7,10 @@ import 'impact_theme.dart';
 const minimumDonation = 5000;
 
 class DonationAmountSheet extends StatefulWidget {
-  const DonationAmountSheet({super.key, this.campaignTitle});
+  const DonationAmountSheet(
+      {super.key, this.campaignTitle, this.initialAmount});
   final String? campaignTitle;
+  final int? initialAmount;
 
   @override
   State<DonationAmountSheet> createState() => _DonationAmountSheetState();
@@ -18,6 +20,18 @@ class _DonationAmountSheetState extends State<DonationAmountSheet> {
   final customAmount = TextEditingController();
   int? selected;
   bool custom = false;
+
+  static const presets = [5000, 10000, 25000, 50000, 75000, 100000];
+
+  @override
+  void initState() {
+    super.initState();
+    selected = widget.initialAmount;
+    if (selected != null && !presets.contains(selected)) {
+      custom = true;
+      customAmount.text = selected.toString();
+    }
+  }
 
   int? get amount => custom ? int.tryParse(customAmount.text) : selected;
 
@@ -63,7 +77,7 @@ class _DonationAmountSheetState extends State<DonationAmountSheet> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                for (final preset in [5000, 10000, 25000, 50000, 75000, 100000])
+                for (final preset in presets)
                   ChoiceChip(
                     label: Text(rp(preset)),
                     selected: !custom && selected == preset,
@@ -83,7 +97,7 @@ class _DonationAmountSheetState extends State<DonationAmountSheet> {
             if (custom) ...[
               const SizedBox(height: 12),
               TextField(
-                autofocus: true,
+                autofocus: widget.initialAmount == null,
                 controller: customAmount,
                 keyboardType: TextInputType.number,
                 inputFormatters: [
@@ -109,7 +123,7 @@ class _DonationAmountSheetState extends State<DonationAmountSheet> {
             FilledButton.icon(
               onPressed: valid ? () => Navigator.of(context).pop(value) : null,
               icon: const Icon(Icons.favorite),
-              label: Text(valid ? 'Donasi ${rp(value)}' : 'Donasi'),
+              label: const Text('Lihat ringkasan'),
             ),
           ],
         ),

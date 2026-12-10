@@ -1,3 +1,4 @@
+import 'brand_motion.dart';
 import 'package:flutter/material.dart';
 import 'local_repository.dart';
 
@@ -24,8 +25,10 @@ class LocalNotesController extends ChangeNotifier {
     }
   }
 
-  Future<void> save({String? id, required String title, required String content}) async {
-    if (title.trim().isEmpty || content.trim().isEmpty) throw FormatException('Judul dan isi wajib diisi');
+  Future<void> save(
+      {String? id, required String title, required String content}) async {
+    if (title.trim().isEmpty || content.trim().isEmpty)
+      throw FormatException('Judul dan isi wajib diisi');
     saving = true;
     notifyListeners();
     try {
@@ -56,7 +59,8 @@ class LocalNotesPage extends StatefulWidget {
 }
 
 class _LocalNotesPageState extends State<LocalNotesPage> {
-  late final LocalNotesController controller = LocalNotesController(LocalNoteRepository(includeExamples: true))..load();
+  late final LocalNotesController controller =
+      LocalNotesController(LocalNoteRepository(includeExamples: true))..load();
 
   @override
   void dispose() {
@@ -75,21 +79,40 @@ class _LocalNotesPageState extends State<LocalNotesPage> {
         content: Form(
           key: formKey,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextFormField(controller: title, decoration: const InputDecoration(labelText: 'Judul'), validator: (v) => v!.trim().isEmpty ? 'Judul wajib diisi' : null),
-            TextFormField(controller: content, decoration: const InputDecoration(labelText: 'Isi'), minLines: 2, maxLines: 4, validator: (v) => v!.trim().isEmpty ? 'Isi wajib diisi' : null),
+            TextFormField(
+                controller: title,
+                decoration: const InputDecoration(labelText: 'Judul'),
+                validator: (v) =>
+                    v!.trim().isEmpty ? 'Judul wajib diisi' : null),
+            TextFormField(
+                controller: content,
+                decoration: const InputDecoration(labelText: 'Isi'),
+                minLines: 2,
+                maxLines: 4,
+                validator: (v) => v!.trim().isEmpty ? 'Isi wajib diisi' : null),
           ]),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Batal')),
           ListenableBuilder(
             listenable: controller,
             builder: (_, __) => FilledButton(
-              onPressed: controller.saving ? null : () async {
-                if (!formKey.currentState!.validate()) return;
-                await controller.save(id: note?.id, title: title.text, content: content.text);
-                if (mounted) Navigator.pop(context);
-              },
-              child: controller.saving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator()) : const Text('Simpan'),
+              onPressed: controller.saving
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      await controller.save(
+                          id: note?.id,
+                          title: title.text,
+                          content: content.text);
+                      if (mounted) Navigator.pop(context);
+                    },
+              child: controller.saving
+                  ? const SizedBox(
+                      width: 18, height: 18, child: BrandLoading(size: 18))
+                  : const Text('Simpan'),
             ),
           ),
         ],
@@ -102,11 +125,20 @@ class _LocalNotesPageState extends State<LocalNotesPage> {
         listenable: controller,
         builder: (_, __) => Scaffold(
           appBar: AppBar(title: const Text('Catatan Lokal')),
-          floatingActionButton: FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add), label: const Text('Tambah')),
+          floatingActionButton: FloatingActionButton.extended(
+              onPressed: () => edit(),
+              icon: const Icon(Icons.add),
+              label: const Text('Tambah')),
           body: controller.loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: BrandLoading())
               : controller.error != null
-                  ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Text(controller.error!), ElevatedButton(onPressed: controller.load, child: const Text('Coba lagi'))]))
+                  ? Center(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text(controller.error!),
+                      ElevatedButton(
+                          onPressed: controller.load,
+                          child: const Text('Coba lagi'))
+                    ]))
                   : controller.notes.isEmpty
                       ? const Center(child: Text('Belum ada catatan'))
                       : ListView.builder(
@@ -114,7 +146,15 @@ class _LocalNotesPageState extends State<LocalNotesPage> {
                           itemCount: controller.notes.length,
                           itemBuilder: (_, index) {
                             final note = controller.notes[index];
-                            return Card(child: ListTile(title: Text(note.title), subtitle: Text(note.content), onTap: () => edit(note), trailing: IconButton(icon: const Icon(Icons.delete), onPressed: () => controller.remove(note.id))));
+                            return Card(
+                                child: ListTile(
+                                    title: Text(note.title),
+                                    subtitle: Text(note.content),
+                                    onTap: () => edit(note),
+                                    trailing: IconButton(
+                                        icon: const Icon(Icons.delete),
+                                        onPressed: () =>
+                                            controller.remove(note.id))));
                           },
                         ),
         ),

@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'campaign.dart';
 import 'brand.dart';
+import 'brand_motion.dart';
 import 'wallet_community.dart';
 import 'local_notes.dart';
 import 'password_reset.dart';
@@ -30,21 +32,68 @@ const emailConfirmationUrl = 'com.donasitransparan.mobile://auth-callback';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (supabaseUrl.isEmpty || supabasePublishableKey.isEmpty) {
-    throw StateError(
-      'SUPABASE_URL dan SUPABASE_PUBLISHABLE_KEY wajib diisi dengan --dart-define',
-    );
+    runApp(const StartupIssueApp());
+    return;
   }
-  await Supabase.initialize(
-    url: supabaseUrl,
-    publishableKey: supabasePublishableKey,
-  );
+  try {
+    await Supabase.initialize(
+      url: supabaseUrl,
+      publishableKey: supabasePublishableKey,
+    );
+  } catch (error, stackTrace) {
+    if (kDebugMode) {
+      debugPrint('Supabase initialization failed (${error.runtimeType})');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+    runApp(const StartupIssueApp());
+    return;
+  }
   runApp(
     MaterialApp(
       title: appName,
+      debugShowCheckedModeBanner: false,
       theme: ImpactTheme.light,
       home: const AuthGate(),
     ),
   );
+}
+
+class StartupIssueApp extends StatelessWidget {
+  const StartupIssueApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: appName,
+        debugShowCheckedModeBanner: false,
+        theme: ImpactTheme.light,
+        home: Scaffold(
+          body: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const BrandLogo(size: 64),
+                    const SizedBox(height: 20),
+                    Text(
+                      'DecentraDonate belum siap dibuka',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Periksa koneksi atau coba buka aplikasi lagi beberapa saat nanti.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class AuthGate extends StatefulWidget {
@@ -57,10 +106,15 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> {
   late final StreamSubscription<AuthState> subscription;
   bool recovering = false;
+  bool opening = true;
+  late final Timer splashTimer;
 
   @override
   void initState() {
     super.initState();
+    splashTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted) setState(() => opening = false);
+    });
     subscription = sb.auth.onAuthStateChange.listen((state) {
       if (!mounted) return;
       final recovery = state.event == AuthChangeEvent.passwordRecovery;
@@ -83,12 +137,14 @@ class _AuthGateState extends State<AuthGate> {
 
   @override
   void dispose() {
+    splashTimer.cancel();
     subscription.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (opening) return const BrandSplash();
     final user = sb.auth.currentUser;
     if (user == null) return const AuthPage();
     if (recovering) {
@@ -288,9 +344,44 @@ class _HomeState extends State<Home> {
     }
   }
 
+  Widget guideButton() => IconButton(
+        tooltip: 'Panduan DecentraDonate',
+        onPressed: () => showModalBottomSheet<void>(
+          context: context,
+          showDragHandle: true,
+          builder: (sheet) => SafeArea(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const ListTile(title: Text('Apa yang ingin kamu lakukan?')),
+              for (final (label, icon, tab) in [
+                ('Cari kampanye untuk didukung', Icons.favorite_outline, 0),
+                (
+                  'Top up saldo dompet',
+                  Icons.account_balance_wallet_outlined,
+                  2
+                ),
+                if (mode == AccountMode.fundraiser)
+                  ('Buat kampanye dari Beranda', Icons.add_circle_outline, 0),
+              ])
+                ListTile(
+                  leading: Icon(icon),
+                  title: Text(label),
+                  onTap: () {
+                    Navigator.pop(sheet);
+                    setState(() => i = tab);
+                  },
+                ),
+            ]),
+          ),
+        ),
+        icon: Image.asset('assets/brand/mascot.png',
+            width: 32, excludeFromSemantics: true),
+      );
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
+          leading: guideButton(),
+          leadingWidth: 48,
+          titleSpacing: 0,
           titleTextStyle: i == 0
               ? Theme.of(context).textTheme.titleMedium?.copyWith(
                     color: ImpactTheme.ink,
@@ -299,8 +390,6 @@ class _HomeState extends State<Home> {
               : null,
           title: i == 0
               ? const Row(children: [
-                  BrandLogo(size: 32),
-                  SizedBox(width: 8),
                   Flexible(
                       child: Text(appName, overflow: TextOverflow.ellipsis)),
                 ])
@@ -336,16 +425,22 @@ class _HomeState extends State<Home> {
             ),
           ],
         ),
-        body: [
-          CampaignList(
-            fundraising: mode == AccountMode.fundraiser,
-            onDonation: donationAdded,
-            openWallet: () => setState(() => i = 2),
-          ),
-          const CommunityPage(),
-          const WalletPage(),
-          const LocalNotesPage(),
-        ][i],
+        body: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            child: KeyedSubtree(
+                key: ValueKey(i),
+                child: [
+                  CampaignList(
+                    fundraising: mode == AccountMode.fundraiser,
+                    onDonation: donationAdded,
+                    openWallet: () => setState(() => i = 2),
+                  ),
+                  const CommunityPage(),
+                  const WalletPage(),
+                  const LocalNotesPage(),
+                ][i])),
         bottomNavigationBar: NavigationBar(
           selectedIndex: i,
           onDestinationSelected: (v) => setState(() => i = v),
