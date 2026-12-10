@@ -8,6 +8,7 @@ import 'package:donasi_transparan/campaign.dart';
 import 'package:donasi_transparan/local_repository.dart';
 import 'package:donasi_transparan/password_reset.dart';
 import 'package:donasi_transparan/wallet_community.dart';
+import 'package:donasi_transparan/impact_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -149,7 +150,7 @@ void main() {
     }
   });
 
-  testWidgets('Top up requires selecting one of the three demo methods',
+  testWidgets('Top up requires selecting one of the three methods',
       (tester) async {
     await tester
         .pumpWidget(const MaterialApp(home: TopupMethodPage(amount: 50000)));
@@ -160,6 +161,27 @@ void main() {
     await tester.tap(find.text('QRIS'));
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+  });
+
+  testWidgets('Campaign progress shows small contributions and updates its bar',
+      (tester) async {
+    Widget progress(num collected) => MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 240,
+              child: ImpactProgress(collected: collected, target: 1000000),
+            ),
+          ),
+        );
+    await tester.pumpWidget(progress(5000));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('0,50%'), findsOneWidget);
+    expect(tester.getSize(find.byType(FractionallySizedBox)).width,
+        closeTo(1.2, 0.01));
+    await tester.pumpWidget(progress(500000));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('50%'), findsOneWidget);
+    expect(tester.getSize(find.byType(FractionallySizedBox)).width, 120);
   });
 
   testWidgets('Forum starts empty and discards messages between sessions',

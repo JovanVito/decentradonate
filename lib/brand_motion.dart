@@ -72,7 +72,12 @@ class BrandProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final progress = value.clamp(0.0, 1.0).toDouble();
-    final percent = '${(progress * 100).floor()}%';
+    final hundredths = (progress * 10000).floor();
+    final percent = progress > 0 && hundredths == 0
+        ? '<0,01%'
+        : hundredths % 100 == 0
+            ? '${hundredths ~/ 100}%'
+            : '${(hundredths / 100).toStringAsFixed(2).replaceAll('.', ',')}%';
     return Semantics(
       label: label,
       value: percent,
@@ -82,16 +87,20 @@ class BrandProgress extends StatelessWidget {
             alignment: Alignment(progress * 2 - 1, 0),
             child: const BrandLoading(size: 32),
           ),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: ColoredBox(
-              color: colors.surfaceContainerHighest,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: FractionallySizedBox(
-                  widthFactor: progress,
-                  child: SizedBox(
-                      height: 8, child: ColoredBox(color: colors.primary)),
+          SizedBox(
+            width: double.infinity,
+            height: 8,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: ColoredBox(
+                color: colors.surfaceContainerHighest,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: progress,
+                    heightFactor: 1,
+                    child: ColoredBox(color: colors.primary),
+                  ),
                 ),
               ),
             ),

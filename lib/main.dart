@@ -301,6 +301,7 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   int i = 0;
   int? donationCount;
+  int balanceRevision = 0;
   final communitySession = CommunitySession();
   int countRequest = 0;
   AccountMode mode = AccountMode.donor;
@@ -359,13 +360,18 @@ class _HomeState extends State<Home> {
           builder: (sheet) => SafeArea(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               const ListTile(title: Text('Apa yang ingin kamu lakukan?')),
+              ListTile(
+                leading: const Icon(Icons.add_card),
+                title: const Text('Top up saldo'),
+                onTap: () async {
+                  Navigator.pop(sheet);
+                  if (await TopupPage.open(context) == true && mounted) {
+                    setState(() => balanceRevision++);
+                  }
+                },
+              ),
               for (final (label, icon, tab) in [
                 ('Cari kampanye untuk didukung', Icons.favorite_outline, 0),
-                (
-                  'Top up saldo dompet',
-                  Icons.account_balance_wallet_outlined,
-                  2
-                ),
                 if (mode == AccountMode.fundraiser)
                   ('Buat kampanye dari Beranda', Icons.add_circle_outline, 0),
               ])
@@ -410,7 +416,9 @@ class _HomeState extends State<Home> {
                 child: const Icon(Icons.favorite, color: Colors.pink),
               ),
               onPressed: () {
-                setState(() => i = 2);
+                Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => const DonationHistoryPage(),
+                ));
                 refreshDonationCount();
               },
             ),
@@ -442,10 +450,10 @@ class _HomeState extends State<Home> {
                   CampaignList(
                     fundraising: mode == AccountMode.fundraiser,
                     onDonation: donationAdded,
-                    openWallet: () => setState(() => i = 2),
+                    key: ValueKey(balanceRevision),
                   ),
                   CommunityPage(session: communitySession),
-                  const WalletPage(),
+                  WalletPage(key: ValueKey(balanceRevision)),
                   const LocalNotesPage(),
                 ][i])),
         bottomNavigationBar: NavigationBar(

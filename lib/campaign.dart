@@ -89,12 +89,10 @@ class CampaignList extends StatefulWidget {
     super.key,
     this.fundraising = false,
     this.onDonation,
-    this.openWallet,
   });
 
   final bool fundraising;
   final VoidCallback? onDonation;
-  final VoidCallback? openWallet;
 
   @override
   State<CampaignList> createState() => _CampaignListState();
@@ -185,7 +183,7 @@ class _CampaignListState extends State<CampaignList> {
               Card(
                 color: ImpactTheme.mint,
                 child: ListTile(
-                  title: const Text('Saldo simulasi'),
+                  title: const Text('Saldo tersedia'),
                   subtitle: FutureBuilder<num>(
                     future: balance,
                     builder: (_, snapshot) {
@@ -203,13 +201,15 @@ class _CampaignListState extends State<CampaignList> {
                               ?.copyWith(fontWeight: FontWeight.bold));
                     },
                   ),
-                  trailing: widget.openWallet == null
-                      ? null
-                      : TextButton.icon(
-                          onPressed: widget.openWallet,
-                          icon: const Icon(Icons.add),
-                          label: const Text('Top up'),
-                        ),
+                  trailing: TextButton.icon(
+                    onPressed: () async {
+                      if (await TopupPage.open(context) == true && mounted) {
+                        setState(() => balance = loadBalance());
+                      }
+                    },
+                    icon: const Icon(Icons.add),
+                    label: const Text('Top up'),
+                  ),
                 ),
               ),
               const SizedBox(height: 20),
@@ -242,9 +242,17 @@ class _CampaignListState extends State<CampaignList> {
               Wrap(
                 spacing: 8,
                 children: [
+                  ActionChip(
+                    label: const Text('Riwayat donasi'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const DonationHistoryPage(),
+                      ),
+                    ),
+                  ),
                   for (final (item, label) in [
                     (_CampaignFilter.all, 'Semua aktif'),
-                    (_CampaignFilter.history, 'Riwayat'),
+                    (_CampaignFilter.history, 'Kampanye selesai'),
                     if (widget.fundraising)
                       (_CampaignFilter.owned, 'Kampanye saya'),
                   ])
@@ -896,13 +904,7 @@ class _CampaignDetailState extends State<CampaignDetail> {
           if (!mounted || topup == null) return;
           draftAmount = selected;
           if (topup) {
-            await Navigator.of(context).push<void>(MaterialPageRoute<void>(
-              builder: (walletContext) => Scaffold(
-                appBar: AppBar(title: const Text('Top up untuk donasi')),
-                body: WalletPage(
-                    onTopup: () => Navigator.of(walletContext).pop()),
-              ),
-            ));
+            await TopupPage.open(context);
             if (!mounted) return;
           }
         }
@@ -963,9 +965,7 @@ class _CampaignDetailState extends State<CampaignDetail> {
       );
       if (mounted && history == true) {
         await Navigator.of(context).push<void>(MaterialPageRoute(
-          builder: (_) => Scaffold(
-              appBar: AppBar(title: const Text('Riwayat donasi')),
-              body: const WalletPage()),
+          builder: (_) => const DonationHistoryPage(),
         ));
       }
     } on PostgrestException catch (error) {

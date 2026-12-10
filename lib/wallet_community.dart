@@ -10,156 +10,235 @@ import 'forum_conversations.dart';
 import 'main.dart';
 import 'impact_theme.dart';
 
+Future<List<Map<String, dynamic>>> _loadDonations(int limit) => sb
+    .from('mobile_donations')
+    .select('id, amount, created_at, campaigns:mobile_campaigns(title)')
+    .eq('donor_id', sb.auth.currentUser!.id)
+    .order('created_at', ascending: false)
+    .order('id', ascending: false)
+    .limit(limit);
+
+String _campaignTitle(Map<String, dynamic> donation) =>
+    donation['campaigns']?['title'] as String? ?? 'Kampanye';
+
+DateTime _transactionTime(Map<String, dynamic> row) =>
+    DateTime.parse(row['created_at'] as String).toLocal();
+
+void _showDonationReceipt(BuildContext context, Map<String, dynamic> donation) {
+  showDialog<void>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: const Text('Bukti donasi'),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(rp(donation['amount']),
+              style: Theme.of(dialog).textTheme.headlineSmall),
+          Text(_campaignTitle(donation)),
+          const Divider(height: 24),
+          Text(DateFormat('dd/MM/yyyy · HH:mm')
+              .format(_transactionTime(donation))),
+          const SizedBox(height: 12),
+          const Text('Nomor referensi'),
+          SelectableText(donation['id'] as String),
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(dialog), child: const Text('Tutup')),
+      ],
+    ),
+  );
+}
+
+class DonationHistoryPage extends StatefulWidget {
+  const DonationHistoryPage({super.key});
+
+  @override
+  State<DonationHistoryPage> createState() => _DonationHistoryPageState();
+}
+
+class _DonationHistoryPageState extends State<DonationHistoryPage> {
+  int limit = 20;
+  late Future<List<Map<String, dynamic>>> donations = _loadDonations(limit + 1);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Riwayat donasi')),
+        body: FutureBuilder(
+          future: donations,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return LoadError(
+                  onRetry: () =>
+                      setState(() => donations = _loadDonations(limit + 1)));
+            }
+            if (!snapshot.hasData) return const Center(child: BrandLoading());
+            final rows = snapshot.requireData;
+            if (rows.isEmpty)
+              return const Center(child: Text('Belum ada donasi.'));
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                for (final row in rows.take(limit))
+                  ListTile(
+                    leading: const Icon(Icons.favorite_outline),
+                    title: Text(_campaignTitle(row)),
+                    subtitle: Text(DateFormat('dd/MM/yyyy · HH:mm')
+                        .format(_transactionTime(row))),
+                    trailing: Text(rp(row['amount'])),
+                    onTap: () => _showDonationReceipt(context, row),
+                  ),
+                if (rows.length > limit)
+                  TextButton(
+                    onPressed: () => setState(() {
+                      limit += 20;
+                      donations = _loadDonations(limit + 1);
+                    }),
+                    child: const Text('Lihat donasi lainnya'),
+                  ),
+              ],
+            );
+          },
+        ),
+      );
+}
+
+typedef _LedgerEntry = ({Map<String, dynamic> row, bool incoming});
+
 class WalletPage extends StatefulWidget {
-  const WalletPage({super.key, this.onTopup});
-  final VoidCallback? onTopup;
+  const WalletPage({super.key});
+
   @override
   State<WalletPage> createState() => _WalletPageState();
 }
 
 class _WalletPageState extends State<WalletPage> {
-  int donationLimit = 10;
-  late Future<List<dynamic>> f = _load();
-  Future<List<dynamic>> _load() => Future.wait([
-        sb.rpc('mobile_balance'),
-        sb
-            .from('mobile_topups')
-            .select()
-            .order('created_at', ascending: false)
-            .limit(10),
-        sb
-            .from('mobile_donations')
-            .select('id, amount, created_at, campaigns:mobile_campaigns(title)')
-            .eq('donor_id', sb.auth.currentUser!.id)
-            .order('created_at', ascending: false)
-            .order('id', ascending: false)
-            .limit(donationLimit + 1),
-      ]);
+  int limit = 20;
+  late Future<(num, List<_LedgerEntry>)> wallet = _load();
 
-  Future<void> topup(int amount) async {
-    final added = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => TopupMethodPage(amount: amount)),
-    );
-    if (mounted && added == true) {
-      if (widget.onTopup case final onTopup?) {
-        onTopup();
-        return;
-      }
-      setState(() => f = _load());
-      toast(context, 'Saldo aplikasi bertambah ${rp(amount)}.');
-    }
+  Future<(num, List<_LedgerEntry>)> _load() async {
+    final userId = sb.auth.currentUser!.id;
+    final count = limit + 1;
+    final (balance, deposits, donations) = await (
+      sb.rpc<num>('mobile_balance').then((balance) => balance),
+      sb
+          .from('mobile_topups')
+          .select('id, amount, created_at')
+          .eq('user_id', userId)
+          .order('created_at', ascending: false)
+          .order('id', ascending: false)
+          .limit(count)
+          .then((rows) => rows),
+      _loadDonations(count),
+    ).wait;
+    final ledger = <_LedgerEntry>[
+      for (final row in deposits) (row: row, incoming: true),
+      for (final row in donations) (row: row, incoming: false),
+    ]..sort((a, b) {
+        final order =
+            _transactionTime(b.row).compareTo(_transactionTime(a.row));
+        return order != 0
+            ? order
+            : (b.row['id'] as String).compareTo(a.row['id'] as String);
+      });
+    return (balance, ledger);
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<dynamic>>(
-        future: f,
-        builder: (_, s) {
-          if (s.hasError)
-            return LoadError(onRetry: () => setState(() => f = _load()));
-          if (!s.hasData) return const Center(child: BrandLoading());
-          final balance = s.data![0] as num,
-              tops = s.data![1] as List,
-              dons = s.data![2] as List;
+  Widget build(BuildContext context) => FutureBuilder(
+        future: wallet,
+        builder: (context, snapshot) {
+          if (snapshot.hasError)
+            return LoadError(onRetry: () => setState(() => wallet = _load()));
+          if (!snapshot.hasData) return const Center(child: BrandLoading());
+          final (balance, ledger) = snapshot.requireData;
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
               ImpactPanel(
                 color: ImpactTheme.mint,
                 children: [
-                  const Text('Saldo simulasi'),
-                  Text(
-                    rp(balance),
-                    style: Theme.of(context)
-                        .textTheme
-                        .headlineSmall
-                        ?.copyWith(fontWeight: FontWeight.w800),
-                  ),
+                  const Text('Saldo dompet'),
+                  Text(rp(balance),
+                      style: Theme.of(context).textTheme.headlineSmall),
                 ],
               ),
-              const ListTile(
-                leading: Icon(Icons.favorite, color: Colors.pink),
-                title: Text('Riwayat donasi'),
-              ),
-              if (dons.isEmpty)
-                const ListTile(title: Text('Belum ada donasi.')),
-              for (final d in dons.take(donationLimit))
+              const SizedBox(height: 16),
+              Text('Riwayat transaksi',
+                  style: Theme.of(context).textTheme.titleLarge),
+              if (ledger.isEmpty)
+                const ListTile(title: Text('Belum ada transaksi.')),
+              for (final item in ledger.take(limit))
                 ListTile(
-                  onTap: () => showDialog<void>(
-                    context: context,
-                    builder: (dialog) => AlertDialog(
-                      title: const Text('Bukti donasi'),
-                      scrollable: true,
-                      content: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(rp(d['amount']),
-                              style: Theme.of(dialog).textTheme.headlineSmall),
-                          Text(d['campaigns']?['title'] as String? ??
-                              'Kampanye'),
-                          const Divider(height: 24),
-                          Text(DateFormat('dd/MM/yyyy · HH:mm').format(
-                              DateTime.parse(d['created_at']).toLocal())),
-                          const SizedBox(height: 12),
-                          const Text('Nomor referensi'),
-                          SelectableText(d['id'] as String),
-                        ],
-                      ),
-                      actions: [
-                        TextButton(
-                            onPressed: () => Navigator.pop(dialog),
-                            child: const Text('Tutup'))
-                      ],
-                    ),
-                  ),
-                  dense: true,
-                  leading: const Icon(Icons.favorite, color: Colors.pink),
-                  title: Text(rp(d['amount'])),
-                  subtitle:
-                      Text(d['campaigns']?['title'] as String? ?? 'Campaign'),
+                  leading:
+                      Icon(item.incoming ? Icons.south_west : Icons.north_east),
+                  title:
+                      Text(item.incoming ? 'Top up' : _campaignTitle(item.row)),
+                  subtitle: Text(
+                      '${item.incoming ? 'Masuk' : 'Keluar'} · ${DateFormat('dd/MM/yyyy · HH:mm').format(_transactionTime(item.row))}'),
                   trailing: Text(
-                    DateFormat(
-                      'dd/MM/yy',
-                    ).format(
-                        DateTime.parse(d['created_at'] as String).toLocal()),
-                  ),
+                      '${item.incoming ? '+' : '−'}${rp(item.row['amount'])}'),
+                  onTap: item.incoming
+                      ? null
+                      : () => _showDonationReceipt(context, item.row),
                 ),
-              if (dons.length > donationLimit)
+              if (ledger.length > limit)
                 TextButton(
                   onPressed: () => setState(() {
-                    donationLimit += 10;
-                    f = _load();
+                    limit += 20;
+                    wallet = _load();
                   }),
-                  child: const Text('Lihat donasi lainnya'),
-                ),
-              const Divider(height: 32),
-              const Text('Langkah 1 dari 3 · Pilih nominal top up'),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final a in [10000, 50000, 100000, 500000])
-                    ActionChip(
-                      label: Text('Top up ${rp(a)}'),
-                      onPressed: () => topup(a),
-                    ),
-                ],
-              ),
-              const Divider(height: 32),
-              const Text(
-                'Riwayat Top Up',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              for (final t in tops)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.add_circle, color: Colors.green),
-                  title: Text(rp(t['amount'])),
-                  subtitle: Text('${t['created_at']}'.substring(0, 16)),
+                  child: const Text('Lihat transaksi lainnya'),
                 ),
             ],
           );
         },
+      );
+}
+
+class TopupPage extends StatelessWidget {
+  const TopupPage({super.key});
+
+  static Future<bool?> open(BuildContext context) =>
+      Navigator.of(context).push<bool>(
+        MaterialPageRoute(builder: (_) => const TopupPage()),
+      );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Top up')),
+        body: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            ImpactPanel(
+              color: ImpactTheme.mint,
+              children: [
+                Text('Pilih nominal top up',
+                    style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 8),
+                const Text(
+                    'Saldo hanya berlaku di DecentraDonate. Tidak perlu transfer uang.'),
+              ],
+            ),
+            const SizedBox(height: 16),
+            for (final amount in [10000, 50000, 100000, 500000])
+              ListTile(
+                title: Text(rp(amount)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final added = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(
+                        builder: (_) => TopupMethodPage(amount: amount)),
+                  );
+                  if (context.mounted && added == true)
+                    Navigator.of(context).pop(true);
+                },
+              ),
+          ],
+        ),
       );
 }
 
@@ -196,7 +275,7 @@ class _TopupMethodPageState extends State<TopupMethodPage> {
 
   void renewQr() {
     qr = QrImage(QrCode.fromData(
-      data: 'DECENTRADONATE-DEMO-${Random.secure().nextInt(1 << 30)}',
+      data: 'DECENTRADONATE-CREDIT-${Random.secure().nextInt(1 << 30)}',
       errorCorrectLevel: QrErrorCorrectLevel.M,
     ));
     clock
@@ -274,8 +353,7 @@ class _TopupMethodPageState extends State<TopupMethodPage> {
               : const Duration(milliseconds: 220),
           child: submitting
               ? const Center(
-                  child: BrandLoading(
-                      label: 'Memproses saldo simulasi', size: 120))
+                  child: BrandLoading(label: 'Memproses top up', size: 120))
               : ListView(
                   key: ValueKey((instructions, completed)),
                   padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
@@ -292,7 +370,7 @@ class _TopupMethodPageState extends State<TopupMethodPage> {
                         style: Theme.of(context).textTheme.headlineMedium),
                     const SizedBox(height: 12),
                     const Text(
-                        'Simulasi. Jangan kirim uang. Saldo hanya berlaku di aplikasi.'),
+                        'Saldo hanya berlaku di DecentraDonate. Tidak perlu transfer uang.'),
                     const SizedBox(height: 20),
                     if (completed) ...[
                       const Icon(Icons.check_circle,
@@ -300,7 +378,7 @@ class _TopupMethodPageState extends State<TopupMethodPage> {
                       const SizedBox(height: 16),
                       FilledButton(
                         onPressed: () => Navigator.of(context).pop(true),
-                        child: const Text('Kembali ke dompet'),
+                        child: const Text('Selesai'),
                       ),
                     ] else if (!instructions) ...[
                       Wrap(
@@ -356,15 +434,15 @@ class _TopupMethodPageState extends State<TopupMethodPage> {
                       ),
                     ] else ...[
                       Text(provider ?? method!.label),
-                      const Text('Menunggu Pembayaran'),
+                      const Text('Menunggu konfirmasi top up'),
                       const SizedBox(height: 12),
                       if (qr case final QrImage code) ...[
                         Center(
                             child: Semantics(
-                          label: 'Kode QR simulasi',
+                          label: 'Kode QR referensi top up',
                           child: CustomPaint(
                               size: const Size.square(180),
-                              painter: _DemoQrPainter(code)),
+                              painter: _CreditQrPainter(code)),
                         )),
                         Text('Kode diperbarui dalam $seconds detik'),
                         BrandProgress(
@@ -372,7 +450,7 @@ class _TopupMethodPageState extends State<TopupMethodPage> {
                             label: 'Masa berlaku kode'),
                       ] else
                         Text(
-                            'Periksa nominal dan penyedia $provider, lalu konfirmasi pembayaran simulasi.'),
+                            'Periksa nominal dan pilihan $provider, lalu konfirmasi top up.'),
                       const SizedBox(height: 16),
                       if (error != null)
                         Text(error!,
@@ -380,7 +458,7 @@ class _TopupMethodPageState extends State<TopupMethodPage> {
                                 color: Theme.of(context).colorScheme.error)),
                       FilledButton(
                         onPressed: error == null ? confirm : null,
-                        child: const Text('Konfirmasi pembayaran simulasi'),
+                        child: const Text('Konfirmasi top up'),
                       ),
                     ],
                   ],
@@ -391,8 +469,8 @@ class _TopupMethodPageState extends State<TopupMethodPage> {
   }
 }
 
-class _DemoQrPainter extends CustomPainter {
-  const _DemoQrPainter(this.code);
+class _CreditQrPainter extends CustomPainter {
+  const _CreditQrPainter(this.code);
   final QrImage code;
 
   @override
@@ -415,7 +493,7 @@ class _DemoQrPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DemoQrPainter oldDelegate) => oldDelegate.code != code;
+  bool shouldRepaint(_CreditQrPainter oldDelegate) => oldDelegate.code != code;
 }
 
 typedef _ForumEntry = ({String author, String text, DateTime time, bool own});
@@ -490,7 +568,7 @@ class _CommunityPageState extends State<CommunityPage> {
         children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Text('Simulasi forum. Pesan hanya tampil di sesi ini.'),
+            child: Text('Pesan hanya tampil di sesi ini.'),
           ),
           Expanded(
             child: ListenableBuilder(
