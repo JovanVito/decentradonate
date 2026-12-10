@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import 'campaign_ai_draft.dart';
 import 'main.dart';
@@ -720,6 +722,20 @@ class CampaignDetail extends StatefulWidget {
 
 class _CampaignDetailState extends State<CampaignDetail> {
   bool donating = false;
+  final donationPrefs = SharedPreferencesAsync();
+  String get pendingDonationKey =>
+      'pending_donation_${sb.auth.currentUser?.id}_${widget.id}';
+  late Future<List<String>?> pendingDonation =
+      donationPrefs.getStringList(pendingDonationKey);
+
+  Future<void> clearPendingDonation(String key) async {
+    try {
+      await donationPrefs.remove(key);
+    } catch (_) {
+      // A retained marker allows the same request to be replayed.
+    }
+  }
+
   bool uploadingCover = false;
   late Future<List<dynamic>> f = _load();
   Future<List<dynamic>> _load() => Future.wait([
@@ -799,90 +815,111 @@ class _CampaignDetailState extends State<CampaignDetail> {
   Future<void> donate(String campaignTitle) async {
     if (donating) return;
     setState(() => donating = true);
+    final pendingKey = pendingDonationKey;
+    bool attempted = false;
+    bool recorded = false;
     try {
-      int? draftAmount;
+      final pending = await donationPrefs.getStringList(pendingKey);
+      if (!mounted) return;
+      String requestId;
       int amt;
-      while (true) {
-        final selected = await showModalBottomSheet<int>(
-          context: context,
-          isScrollControlled: true,
-          showDragHandle: true,
-          builder: (_) => DonationAmountSheet(
-            campaignTitle: campaignTitle,
-            initialAmount: draftAmount,
-          ),
-        );
-        if (!mounted || selected == null) return;
-        final balance = await sb.rpc<num>('mobile_balance');
-        if (!mounted) return;
-        if (balance >= selected) {
-          final confirmed = await showDialog<bool>(
+      if (pending != null) {
+        requestId = pending[0];
+        amt = int.parse(pending[1]);
+      } else {
+        int? draftAmount;
+        while (true) {
+          final selected = await showModalBottomSheet<int>(
+            context: context,
+            isScrollControlled: true,
+            showDragHandle: true,
+            builder: (_) => DonationAmountSheet(
+              campaignTitle: campaignTitle,
+              initialAmount: draftAmount,
+            ),
+          );
+          if (!mounted || selected == null) return;
+          final balance = await sb.rpc<num>('mobile_balance');
+          if (!mounted) return;
+          if (balance >= selected) {
+            final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (dialog) => AlertDialog(
+                title: const Text('Ringkasan donasi'),
+                scrollable: true,
+                content: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(campaignTitle,
+                          style: Theme.of(dialog).textTheme.titleMedium),
+                      const Divider(height: 24),
+                      Text('Donasi dari dompet: ${rp(selected)}'),
+                      const SizedBox(height: 8),
+                      Text('Perkiraan sisa saldo: ${rp(balance - selected)}'),
+                    ]),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(dialog, false),
+                      child: const Text('Ubah nominal')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(dialog, true),
+                      child: Text('Konfirmasi donasi ${rp(selected)}')),
+                ],
+              ),
+            );
+            if (!mounted || confirmed == null) return;
+            if (!confirmed) {
+              draftAmount = selected;
+              continue;
+            }
+            amt = selected;
+            break;
+          }
+          final topup = await showDialog<bool>(
             context: context,
             builder: (dialog) => AlertDialog(
-              title: const Text('Ringkasan donasi'),
-              scrollable: true,
-              content: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(campaignTitle,
-                        style: Theme.of(dialog).textTheme.titleMedium),
-                    const Divider(height: 24),
-                    Text('Donasi dari dompet: ${rp(selected)}'),
-                    const SizedBox(height: 8),
-                    Text('Perkiraan sisa saldo: ${rp(balance - selected)}'),
-                  ]),
+              title: const Text('Saldo belum cukup'),
+              content: Text(
+                  'Tambahkan minimal ${rp(selected - balance)} untuk donasi ${rp(selected)}.'),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(dialog, false),
                     child: const Text('Ubah nominal')),
                 FilledButton(
                     onPressed: () => Navigator.pop(dialog, true),
-                    child: Text('Konfirmasi donasi ${rp(selected)}')),
+                    child: const Text('Top up')),
               ],
             ),
           );
-          if (!mounted || confirmed == null) return;
-          if (!confirmed) {
-            draftAmount = selected;
-            continue;
+          if (!mounted || topup == null) return;
+          draftAmount = selected;
+          if (topup) {
+            await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+              builder: (walletContext) => Scaffold(
+                appBar: AppBar(title: const Text('Top up untuk donasi')),
+                body: WalletPage(
+                    onTopup: () => Navigator.of(walletContext).pop()),
+              ),
+            ));
+            if (!mounted) return;
           }
-          amt = selected;
-          break;
         }
-        final topup = await showDialog<bool>(
-          context: context,
-          builder: (dialog) => AlertDialog(
-            title: const Text('Saldo belum cukup'),
-            content: Text(
-                'Tambahkan minimal ${rp(selected - balance)} untuk donasi ${rp(selected)}.'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(dialog, false),
-                  child: const Text('Ubah nominal')),
-              FilledButton(
-                  onPressed: () => Navigator.pop(dialog, true),
-                  child: const Text('Top up')),
-            ],
-          ),
-        );
-        if (!mounted || topup == null) return;
-        draftAmount = selected;
-        if (topup) {
-          await Navigator.of(context).push<void>(MaterialPageRoute<void>(
-            builder: (walletContext) => Scaffold(
-              appBar: AppBar(title: const Text('Top up untuk donasi')),
-              body:
-                  WalletPage(onTopup: () => Navigator.of(walletContext).pop()),
-            ),
-          ));
-          if (!mounted) return;
-        }
+        requestId = const Uuid().v4();
+        await donationPrefs.setStringList(pendingKey, [requestId, '$amt']);
       }
-      await sb.rpc(
-        'mobile_donate',
-        params: {'p_campaign': widget.id, 'p_amount': amt},
+      if (!mounted) return;
+      attempted = true;
+      final receipt = await sb.rpc<Map<String, dynamic>>(
+        'mobile_donate_once',
+        params: {
+          'p_request': requestId,
+          'p_campaign': widget.id,
+          'p_amount': amt
+        },
       );
+      recorded = true;
+      await clearPendingDonation(pendingKey);
       widget.onDonation?.call();
       if (!mounted) return;
       reload();
@@ -903,10 +940,15 @@ class _CampaignDetailState extends State<CampaignDetail> {
               child: Image.asset('assets/brand/mascot.png', height: 72),
             ),
             const SizedBox(height: 12),
-            Text(rp(amt), style: Theme.of(dialog).textTheme.headlineMedium),
+            Text(rp(receipt['amount'] as num),
+                style: Theme.of(dialog).textTheme.headlineMedium),
             Text(campaignTitle, textAlign: TextAlign.center),
             const SizedBox(height: 12),
             const Text('Donasi berhasil tercatat.'),
+            const SizedBox(height: 8),
+            const Text('Nomor referensi'),
+            SelectableText(receipt['id'] as String,
+                textAlign: TextAlign.center),
           ]),
           actions: [
             TextButton(
@@ -926,26 +968,40 @@ class _CampaignDetailState extends State<CampaignDetail> {
         ));
       }
     } on PostgrestException catch (error) {
+      final message = switch (error.message) {
+        'Saldo tidak cukup' => 'Saldo tidak cukup. Tambah saldo di Dompet.',
+        'Campaign tidak dapat menerima donasi' =>
+          'Kampanye ini tidak dapat menerima donasi.',
+        'Donasi minimum Rp5.000' => 'Donasi minimum Rp5.000.',
+        _ => null,
+      };
+      if (attempted && message != null && error.code == 'P0001') {
+        await clearPendingDonation(pendingKey);
+      }
       if (mounted) {
         toast(
             context,
-            switch (error.message) {
-              'Saldo tidak cukup' =>
-                'Saldo tidak cukup. Tambah saldo di Dompet.',
-              'Campaign tidak dapat menerima donasi' =>
-                'Campaign ini tidak dapat menerima donasi.',
-              _ =>
-                'Donasi gagal diproses. Periksa riwayat sebelum mencoba lagi.',
-            });
+            message ??
+                (attempted
+                    ? 'Hasil belum diterima. Ketuk Pulihkan bukti untuk memeriksa permintaan yang sama.'
+                    : 'Saldo belum bisa diperiksa. Coba lagi.'));
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         toast(
-          context,
-          'Status donasi belum diketahui. Periksa riwayat sebelum mencoba lagi.',
-        );
+            context,
+            recorded
+                ? 'Donasi tercatat. Bukti tersedia di Dompet.'
+                : attempted
+                    ? 'Hasil belum diterima. Ketuk Pulihkan bukti untuk memeriksa permintaan yang sama.'
+                    : 'Donasi belum dikirim. Coba lagi.');
+      }
     } finally {
-      if (mounted) setState(() => donating = false);
+      if (mounted)
+        setState(() {
+          donating = false;
+          pendingDonation = donationPrefs.getStringList(pendingKey);
+        });
     }
   }
 
@@ -1024,26 +1080,35 @@ class _CampaignDetailState extends State<CampaignDetail> {
             if (!snapshot.hasData || snapshot.hasError)
               return const SizedBox.shrink();
             final campaign = snapshot.requireData.first as Map;
-            if (campaign['status'] != 'active' ||
-                _targetReached(campaign) ||
-                campaign['owner_id'] == sb.auth.currentUser?.id) {
-              return const SizedBox.shrink();
-            }
-            return Material(
-              elevation: 8,
-              color: Theme.of(context).colorScheme.surface,
-              child: SafeArea(
-                minimum: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xffad3a36)),
-                  onPressed: donating
-                      ? null
-                      : () => donate(campaign['title'] as String),
-                  icon: const Icon(Icons.favorite),
-                  label: Text(donating ? 'Memproses…' : 'Donasi'),
-                ),
-              ),
+            final canDonate = campaign['status'] == 'active' &&
+                !_targetReached(campaign) &&
+                campaign['owner_id'] != sb.auth.currentUser?.id;
+            return FutureBuilder<List<String>?>(
+              future: pendingDonation,
+              builder: (context, pending) {
+                final recovering = pending.data != null;
+                if (!canDonate && !recovering) return const SizedBox.shrink();
+                return Material(
+                  elevation: 8,
+                  color: Theme.of(context).colorScheme.surface,
+                  child: SafeArea(
+                    minimum: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xffad3a36)),
+                      onPressed: donating
+                          ? null
+                          : () => donate(campaign['title'] as String),
+                      icon: const Icon(Icons.favorite),
+                      label: Text(donating
+                          ? 'Memproses…'
+                          : recovering
+                              ? 'Pulihkan bukti'
+                              : 'Donasi'),
+                    ),
+                  ),
+                );
+              },
             );
           },
         ),

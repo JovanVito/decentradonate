@@ -13,10 +13,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() => SharedPreferences.setMockInitialValues({'donasi_note_examples_added': true}));
+  setUp(() => SharedPreferences.setMockInitialValues(
+      {'donasi_note_examples_added': true}));
 
   test('LocalNote model serializes and restores', () {
-    final note = LocalNote(id: '1', title: 'Donasi', content: 'Bantuan', updatedAt: DateTime.utc(2026, 1, 1));
+    final note = LocalNote(
+        id: '1',
+        title: 'Donasi',
+        content: 'Bantuan',
+        updatedAt: DateTime.utc(2026, 1, 1));
     final restored = LocalNote.fromJson(note.toJson());
     expect(restored.id, '1');
     expect(restored.title, 'Donasi');
@@ -24,7 +29,8 @@ void main() {
     expect(restored.updatedAt, note.updatedAt);
   });
 
-  test('Notes persist across controllers and support create, update, delete', () async {
+  test('Notes persist across controllers and support create, update, delete',
+      () async {
     final controller = LocalNotesController(LocalNoteRepository());
     addTearDown(controller.dispose);
     await controller.load();
@@ -42,7 +48,8 @@ void main() {
     addTearDown(reopened.dispose);
     await reopened.load();
     expect(reopened.notes.single.content, 'Catatan');
-    await reopened.save(id: note.id, title: 'Diperbarui', content: note.content);
+    await reopened.save(
+        id: note.id, title: 'Diperbarui', content: note.content);
     expect(reopened.notes.single.id, note.id);
     expect(reopened.notes.single.title, 'Diperbarui');
     await reopened.remove(note.id);
@@ -52,13 +59,17 @@ void main() {
   test('Blank titles and content are rejected', () async {
     final controller = LocalNotesController(LocalNoteRepository());
     addTearDown(controller.dispose);
-    await expectLater(controller.save(title: ' ', content: 'Isi'), throwsFormatException);
-    await expectLater(controller.save(title: 'Judul', content: ' '), throwsFormatException);
+    await expectLater(
+        controller.save(title: ' ', content: 'Isi'), throwsFormatException);
+    await expectLater(
+        controller.save(title: 'Judul', content: ' '), throwsFormatException);
     expect(controller.saving, isFalse);
   });
 
   test('Failed load can be retried after local data is repaired', () async {
-    SharedPreferences.setMockInitialValues({'donasi_local_notes': ['invalid json']});
+    SharedPreferences.setMockInitialValues({
+      'donasi_local_notes': ['invalid json']
+    });
     final controller = LocalNotesController(LocalNoteRepository());
     addTearDown(controller.dispose);
     await controller.load();
@@ -70,7 +81,8 @@ void main() {
     expect(controller.notes, isEmpty);
   });
 
-  testWidgets('Notes page validates, saves, reloads, and deletes a note', (tester) async {
+  testWidgets('Notes page validates, saves, reloads, and deletes a note',
+      (tester) async {
     await tester.pumpWidget(const MaterialApp(home: LocalNotesPage()));
     expect(find.byType(BrandLoading), findsOneWidget);
     await tester.pumpAndSettle();
@@ -98,7 +110,8 @@ void main() {
     expect(find.text('Belum ada catatan'), findsOneWidget);
   });
 
-  testWidgets('Notes page shows a retry action when local data is invalid', (tester) async {
+  testWidgets('Notes page shows a retry action when local data is invalid',
+      (tester) async {
     SharedPreferences.setMockInitialValues({
       'donasi_note_examples_added': true,
       'donasi_local_notes': ['invalid json'],
@@ -113,7 +126,8 @@ void main() {
     expect(find.text('Belum ada catatan'), findsOneWidget);
   });
 
-  test('Example notes are added once and stay deleted after reopening', () async {
+  test('Example notes are added once and stay deleted after reopening',
+      () async {
     SharedPreferences.setMockInitialValues({});
     final repository = LocalNoteRepository(includeExamples: true);
     final examples = await repository.readAll();
@@ -126,7 +140,8 @@ void main() {
 
   test('All ten campaign photos are bundled as distinct JPEGs', () async {
     final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-    final photos = manifest.listAssets().where((asset) => asset.startsWith('assets/campaigns/') && asset.endsWith('.jpg'));
+    final photos = manifest.listAssets().where((asset) =>
+        asset.startsWith('assets/campaigns/') && asset.endsWith('.jpg'));
     expect(photos, hasLength(10));
     for (final path in photos) {
       final image = await rootBundle.load(path);
@@ -134,8 +149,10 @@ void main() {
     }
   });
 
-  testWidgets('Top up requires selecting one of the three demo methods', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: TopupMethodPage(amount: 50000)));
+  testWidgets('Top up requires selecting one of the three demo methods',
+      (tester) async {
+    await tester
+        .pumpWidget(const MaterialApp(home: TopupMethodPage(amount: 50000)));
     final confirm = find.widgetWithText(FilledButton, 'Lanjut ke instruksi');
     expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
     expect(find.text('QRIS'), findsOneWidget);
@@ -145,7 +162,8 @@ void main() {
     expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
   });
 
-  testWidgets('Forum keeps adding conversation and refreshing posts', (tester) async {
+  testWidgets('Forum keeps adding conversation and refreshing posts',
+      (tester) async {
     var loads = 0;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: CommunityPage(
       loadPosts: () async {
@@ -155,16 +173,19 @@ void main() {
     ))));
     expect(find.text('Tulis di forum'), findsOneWidget);
     expect(find.text('Mika Ranu'), findsNothing);
-    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 1500));
     expect(find.text('Mika Ranu'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 1500));
     expect(find.text('Dira Lazuardi'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 9));
     expect(loads, greaterThan(1));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Donation sheet offers presets and validates a custom amount', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: DonationAmountSheet())));
+  testWidgets('Donation sheet offers presets and validates a custom amount',
+      (tester) async {
+    await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: DonationAmountSheet())));
     expect(find.text('Rp 5.000'), findsOneWidget);
     expect(find.text('Rp 100.000'), findsOneWidget);
     await tester.tap(find.text('Rp 25.000'));
@@ -174,14 +195,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '4999');
     await tester.pump();
-    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull);
     await tester.enterText(find.byType(TextField), '12500');
     await tester.pump();
     expect(find.text('Total donasi: Rp 12.500'), findsOneWidget);
   });
 
-  testWidgets('Recovery form validates password length and confirmation', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: PasswordRecoveryPage(onComplete: () {})));
+  testWidgets('Recovery form validates password length and confirmation',
+      (tester) async {
+    await tester
+        .pumpWidget(MaterialApp(home: PasswordRecoveryPage(onComplete: () {})));
     final password = find.byType(TextFormField).at(0);
     final confirmation = find.byType(TextFormField).at(1);
     await tester.enterText(password, 'short');
@@ -192,7 +216,8 @@ void main() {
     expect(find.text('Kedua kata sandi harus sama.'), findsOneWidget);
   });
 
-  testWidgets('Campaign publishing form offers an optional cover photo', (tester) async {
+  testWidgets('Campaign publishing form offers an optional cover photo',
+      (tester) async {
     await tester.pumpWidget(const MaterialApp(home: CreateCampaign()));
     expect(find.text('Pilih foto campaign'), findsOneWidget);
     expect(find.text('Hapus foto'), findsNothing);

@@ -430,7 +430,7 @@ class CommunityPage extends StatefulWidget {
 typedef _ForumEntry = ({String author, String text, DateTime time, bool own});
 
 class _CommunityPageState extends State<CommunityPage> {
-  static const interval = Duration(seconds: 6);
+  static const interval = Duration(milliseconds: 1500);
   static const conversationWindow = 40;
 
   final ctrl = TextEditingController();
