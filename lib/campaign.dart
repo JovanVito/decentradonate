@@ -737,6 +737,7 @@ class _CampaignDetailState extends State<CampaignDetail> {
   }
 
   bool uploadingCover = false;
+  bool endingCampaign = false;
   late Future<List<dynamic>> f = _load();
   Future<List<dynamic>> _load() => Future.wait([
         _loadCampaign(),
@@ -1005,25 +1006,88 @@ class _CampaignDetailState extends State<CampaignDetail> {
     }
   }
 
+  Future<void> endCampaign({required bool hasDonations}) async {
+    if (endingCampaign) return;
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (_) => _EndCampaignDialog(hasDonations: hasDonations),
+    );
+    if (!mounted || reason == null) return;
+    setState(() => endingCampaign = true);
+    try {
+      await sb.rpc<Map<String, dynamic>>(
+        'mobile_close_campaign',
+        params: {'p_campaign': widget.id, 'p_reason': reason},
+      );
+      if (!mounted) return;
+      reload();
+      toast(context, 'Kampanye berhasil diakhiri.');
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Kampanye berhasil diakhiri'),
+          content: const Text(
+            'Alasan penutupan sudah tercatat. Bukti foto tidak diperlukan karena belum ada donasi.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Selesai'),
+            ),
+          ],
+        ),
+      );
+    } on PostgrestException catch (error) {
+      if (!mounted) return;
+      if (error.code == 'P0001') {
+        await showDialog<void>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Kampanye tidak bisa diakhiri'),
+            content: Text(error.message),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dialog),
+                  child: const Text('Tutup'))
+            ],
+          ),
+        );
+        reload();
+      } else {
+        reload();
+        toast(context,
+            'Status penutupan belum terkonfirmasi. Periksa detail kampanye.');
+      }
+    } catch (_) {
+      if (mounted) {
+        reload();
+        toast(context,
+            'Status penutupan belum terkonfirmasi. Periksa detail kampanye.');
+      }
+    } finally {
+      if (mounted) setState(() => endingCampaign = false);
+    }
+  }
+
   Future<void> uploadProof() async {
-    final note = TextEditingController();
+    var note = '';
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (dialog) => AlertDialog(
         title: const Text('Bukti Penyaluran'),
         content: TextField(
-          controller: note,
+          onChanged: (value) => note = value,
           decoration: const InputDecoration(labelText: 'Keterangan'),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(dialog, true),
             child: const Text('Ambil Foto + GPS'),
           ),
         ],
       ),
     );
-    if (ok != true) return;
+    if (!mounted || ok != true) return;
     try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied)
@@ -1046,14 +1110,18 @@ class _CampaignDetailState extends State<CampaignDetail> {
         await sb.storage
             .from('mobile-proofs')
             .uploadBinary(path, await img.readAsBytes());
-        await sb.from('mobile_proofs').insert({
-          'campaign_id': widget.id,
-          'user_id': sb.auth.currentUser!.id,
-          'note': note.text.trim(),
-          'image_url': path,
-          'lat': pos.latitude,
-          'lng': pos.longitude,
-        });
+        await sb
+            .from('mobile_proofs')
+            .insert({
+              'campaign_id': widget.id,
+              'user_id': sb.auth.currentUser!.id,
+              'note': note.trim(),
+              'image_url': path,
+              'lat': pos.latitude,
+              'lng': pos.longitude,
+            })
+            .select('id')
+            .single();
       } catch (_) {
         try {
           await sb.storage.from('mobile-proofs').remove([path]);
@@ -1066,8 +1134,6 @@ class _CampaignDetailState extends State<CampaignDetail> {
       if (mounted) toast(context, 'Bukti penyaluran berhasil disimpan.');
     } catch (e) {
       if (mounted) toast(context, '$e');
-    } finally {
-      note.dispose();
     }
   }
 
@@ -1124,6 +1190,8 @@ class _CampaignDetailState extends State<CampaignDetail> {
                 dons = s.data![3] as List;
             final mine = c['owner_id'] == sb.auth.currentUser!.id,
                 ended = c['status'] == 'ended';
+            final hasDonations = dons.isNotEmpty;
+            final closureReason = c['closure_reason'] as String?;
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
               children: [
@@ -1140,6 +1208,12 @@ class _CampaignDetailState extends State<CampaignDetail> {
                   const Text('Target berhasil tercapai')
                 else if (ended)
                   const Text('Kampanye selesai'),
+                if (ended && closureReason != null)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Alasan kampanye diakhiri'),
+                    subtitle: Text(closureReason),
+                  ),
                 if (mine)
                   OutlinedButton.icon(
                     onPressed: uploadingCover ? null : changeCover,
@@ -1179,16 +1253,13 @@ class _CampaignDetailState extends State<CampaignDetail> {
                 const SizedBox(height: 8),
                 if (!ended && mine)
                   OutlinedButton(
-                    onPressed: () async {
-                      await sb.rpc(
-                        'mobile_end_campaign',
-                        params: {'p_campaign': widget.id},
-                      );
-                      reload();
-                    },
-                    child: const Text('Akhiri Campaign'),
+                    onPressed: endingCampaign
+                        ? null
+                        : () => endCampaign(hasDonations: hasDonations),
+                    child:
+                        Text(endingCampaign ? 'Menutup…' : 'Akhiri kampanye'),
                   ),
-                if (ended && mine)
+                if (ended && mine && hasDonations)
                   FilledButton.icon(
                     icon: const Icon(Icons.location_on),
                     label: const Text('Unggah Bukti (wajib)'),
@@ -1219,7 +1290,10 @@ class _CampaignDetailState extends State<CampaignDetail> {
                 if (!ended && proofs.isEmpty)
                   const Text(
                       'Bukti foto dan lokasi tersedia setelah diunggah penggalang.'),
-                if (ended && proofs.isEmpty)
+                if (ended && !hasDonations && proofs.isEmpty)
+                  const Text(
+                      'Bukti foto tidak diperlukan karena belum ada donasi.'),
+                if (ended && hasDonations && proofs.isEmpty)
                   const Card(
                     color: Color(0xFFFFE0B2),
                     child: ListTile(
@@ -1266,4 +1340,62 @@ class _CampaignDetailState extends State<CampaignDetail> {
           },
         ),
       );
+}
+
+class _EndCampaignDialog extends StatefulWidget {
+  const _EndCampaignDialog({required this.hasDonations});
+
+  final bool hasDonations;
+
+  @override
+  State<_EndCampaignDialog> createState() => _EndCampaignDialogState();
+}
+
+class _EndCampaignDialogState extends State<_EndCampaignDialog> {
+  String reason = '';
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.hasDonations) {
+      return AlertDialog(
+        title: const Text('Kampanye tidak bisa diakhiri'),
+        content: const Text('Kampanye ini sudah menerima minimal satu donasi.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Tutup')),
+        ],
+      );
+    }
+    return AlertDialog(
+      title: const Text('Akhiri kampanye?'),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+              'Kampanye akan berhenti menerima donasi. Alasan penutupan tampil di detail kampanye.'),
+          const SizedBox(height: 12),
+          TextField(
+            decoration: const InputDecoration(labelText: 'Alasan penutupan'),
+            minLines: 2,
+            maxLines: 4,
+            maxLength: 500,
+            onChanged: (value) => setState(() => reason = value.trim()),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Batal')),
+        FilledButton(
+          onPressed:
+              reason.isEmpty ? null : () => Navigator.pop(context, reason),
+          child: const Text('Konfirmasi penutupan'),
+        ),
+      ],
+    );
+  }
 }
