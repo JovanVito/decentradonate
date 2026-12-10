@@ -162,24 +162,35 @@ void main() {
     expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
   });
 
-  testWidgets('Forum keeps adding conversation and refreshing posts',
+  testWidgets('Forum starts empty and discards messages between sessions',
       (tester) async {
-    var loads = 0;
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: CommunityPage(
-      loadPosts: () async {
-        loads++;
-        return [];
-      },
-    ))));
-    expect(find.text('Tulis di forum'), findsOneWidget);
-    expect(find.text('Mika Ranu'), findsNothing);
-    await tester.pump(const Duration(milliseconds: 1500));
-    expect(find.text('Mika Ranu'), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 1500));
-    expect(find.text('Dira Lazuardi'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 9));
-    expect(loads, greaterThan(1));
+    final first = CommunitySession();
+    Widget forum(CommunitySession session) =>
+        MaterialApp(home: Scaffold(body: CommunityPage(session: session)));
+
+    await tester.pumpWidget(forum(first));
+    expect(find.text('Belum ada pesan.'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1499));
+    expect(find.text('Belum ada pesan.'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.byType(ListView), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Pesan sesi pertama');
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pump();
+    expect(find.text('Pesan sesi pertama'), findsOneWidget);
+
     await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(forum(first));
+    expect(find.text('Pesan sesi pertama'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    first.dispose();
+
+    final next = CommunitySession();
+    await tester.pumpWidget(forum(next));
+    expect(find.text('Pesan sesi pertama'), findsNothing);
+    expect(find.text('Belum ada pesan.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    next.dispose();
   });
 
   testWidgets('Donation sheet offers presets and validates a custom amount',

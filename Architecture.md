@@ -25,7 +25,7 @@ State yang diterapkan: loading awal, data berhasil, empty, error + retry, valida
 
 ## Integrasi backend
 
-Campaign, donasi, auth, dompet, komunitas, dan bukti memakai Supabase. `supabase_schema.sql` menjadi kontrak data dan RPC. UI membaca data saat halaman dimuat atau refresh manual; aksi tulis memakai insert/RPC lalu reload.
+Campaign, donasi, auth, dompet, dan bukti memakai Supabase. Forum simulasi menyimpan pesan sementara di memori selama sesi aplikasi. `supabase_schema.sql` menjadi kontrak data dan RPC. UI membaca data saat halaman dimuat atau refresh manual; aksi tulis memakai insert/RPC lalu reload.
 
 ## Fitur lanjutan
 

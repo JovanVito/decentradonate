@@ -301,6 +301,7 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   int i = 0;
   int? donationCount;
+  final communitySession = CommunitySession();
   int countRequest = 0;
   AccountMode mode = AccountMode.donor;
 
@@ -309,6 +310,12 @@ class _HomeState extends State<Home> {
     super.initState();
     refreshMode();
     refreshDonationCount();
+  }
+
+  @override
+  void dispose() {
+    communitySession.dispose();
+    super.dispose();
   }
 
   Future<void> refreshDonationCount() async {
@@ -437,7 +444,7 @@ class _HomeState extends State<Home> {
                     onDonation: donationAdded,
                     openWallet: () => setState(() => i = 2),
                   ),
-                  const CommunityPage(),
+                  CommunityPage(session: communitySession),
                   const WalletPage(),
                   const LocalNotesPage(),
                 ][i])),

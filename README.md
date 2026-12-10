@@ -20,7 +20,7 @@ Informasi penggalangan dana, transaksi, alokasi, dan bukti penyaluran sering ter
 - Melihat daftar dan detail campaign.
 - Donasi dari saldo pengguna.
 - Dompet dan riwayat transaksi.
-- Komunitas untuk membuat dan membaca posting.
+- Forum simulasi dengan pesan otomatis dan pesan pengguna selama satu sesi.
 - Mengakhiri campaign oleh pemilik.
 - Upload bukti penyaluran menggunakan kamera.
 - Menyimpan latitude dan longitude bukti penyaluran.
@@ -30,7 +30,7 @@ Informasi penggalangan dana, transaksi, alokasi, dan bukti penyaluran sering ter
 
 ## Arsitektur
 
-Project memakai Flutter sebagai client dan Supabase sebagai backend service. Autentikasi mengelola sesi pengguna. UI meminta data kampanye, saldo, transaksi, dan komunitas melalui Supabase Client. Operasi saldo dan donasi menggunakan RPC agar perubahan transaksi dilakukan di database. Foto bukti disimpan dalam Storage privat, sedangkan keterangan serta koordinatnya dicatat di PostgreSQL. Catatan pribadi disimpan lokal melalui SharedPreferences.
+Project memakai Flutter sebagai client dan Supabase sebagai backend service. Autentikasi mengelola sesi pengguna. UI meminta data kampanye, saldo, dan transaksi melalui Supabase Client. Operasi saldo dan donasi menggunakan RPC agar perubahan transaksi dilakukan di database. Foto bukti disimpan dalam Storage privat, sedangkan keterangan serta koordinatnya dicatat di PostgreSQL. Catatan pribadi disimpan lokal melalui SharedPreferences.
 
 ```text
 Pengguna
@@ -68,7 +68,7 @@ Supabase menyimpan data berikut:
 - `mobile_campaigns` dan `mobile_allocations` menyimpan campaign beserta rencana penggunaan dana.
 - `mobile_donations` dan `mobile_topups` menyimpan transaksi saldo demo.
 - `mobile_proofs` menyimpan rujukan foto, keterangan, dan koordinat penyaluran.
-- `mobile_posts` menyimpan kiriman komunitas.
+- `mobile_posts` adalah tabel kiriman dari versi aplikasi sebelumnya.
 
 Database membuat profil saat pendaftaran. RLS membatasi akses tabel, dan aplikasi memakai URL bertanda tangan untuk membaca foto dari bucket privat `mobile-proofs`.
 
@@ -152,7 +152,7 @@ Saldo aplikasi dibatasi hingga Rp1.000.000 per akun. Donasi minimum Rp5.000 dica
 
 ## Katalog dan forum
 
-Katalog campaign memakai foto ilustrasi berlisensi Pexels. Forum menggabungkan percakapan terjadwal dengan nama sintetis dan kiriman pengguna dari Supabase. Catatan awal ditambahkan sekali dan dapat diubah atau dihapus.
+Katalog campaign memakai foto ilustrasi berlisensi Pexels. Forum simulasi dimulai kosong, lalu menampilkan pesan otomatis setiap 1,5 detik. Pesan yang diketik hanya ada di memori selama sesi aplikasi. Catatan awal ditambahkan sekali dan dapat diubah atau dihapus.
 
 - [Paket sekolah](https://www.pexels.com/photo/28503361/)
 - [Air bersih](https://www.pexels.com/photo/9692261/)

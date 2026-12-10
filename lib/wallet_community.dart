@@ -5,8 +5,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:uuid/uuid.dart';
 
 import 'forum_conversations.dart';
 import 'main.dart';
@@ -420,180 +418,94 @@ class _DemoQrPainter extends CustomPainter {
   bool shouldRepaint(_DemoQrPainter oldDelegate) => oldDelegate.code != code;
 }
 
-class CommunityPage extends StatefulWidget {
-  const CommunityPage({super.key, this.loadPosts});
+typedef _ForumEntry = ({String author, String text, DateTime time, bool own});
 
-  final Future<List<dynamic>> Function()? loadPosts;
+class CommunitySession extends ChangeNotifier {
+  static const interval = Duration(milliseconds: 1500);
+  static const _messageLimit = 50;
+  final _entries = <_ForumEntry>[];
+  Timer? _timer;
+  int _nextLine = 0;
+
+  void start() {
+    _timer ??= Timer.periodic(interval, (_) {
+      final line = forumConversation[_nextLine];
+      _nextLine = (_nextLine + 1) % forumConversation.length;
+      _append(author: line.author, text: line.text, own: false);
+    });
+  }
+
+  void send(String text) => _append(author: '', text: text, own: true);
+
+  void _append({
+    required String author,
+    required String text,
+    required bool own,
+  }) {
+    _entries.add((author: author, text: text, time: DateTime.now(), own: own));
+    if (_entries.length > _messageLimit) _entries.removeAt(0);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+}
+
+class CommunityPage extends StatefulWidget {
+  const CommunityPage({super.key, required this.session});
+
+  final CommunitySession session;
 
   @override
   State<CommunityPage> createState() => _CommunityPageState();
 }
 
-typedef _ForumEntry = ({String author, String text, DateTime time, bool own});
-
 class _CommunityPageState extends State<CommunityPage> {
-  static const interval = Duration(milliseconds: 1500);
-  static const conversationWindow = 40;
-
   final ctrl = TextEditingController();
-  final conversation = <_ForumEntry>[];
-  late Future<List<dynamic>> posts = load();
-  Timer? conversationTimer;
-  Timer? refreshTimer;
-  int nextLine = 0;
-  bool sending = false;
-  bool refreshing = false;
-  ({String id, String content})? pendingPost;
-
-  Future<List<dynamic>> load() =>
-      widget.loadPosts?.call() ??
-      sb
-          .from('mobile_posts')
-          .select(
-              'id, user_id, content, created_at, profiles:mobile_profiles(name)')
-          .order('created_at', ascending: false)
-          .limit(50);
-
-  void addLine(DateTime time) {
-    final line = forumConversation[nextLine];
-    nextLine = (nextLine + 1) % forumConversation.length;
-    conversation
-        .add((author: line.author, text: line.text, time: time, own: false));
-    if (conversation.length > conversationWindow) conversation.removeAt(0);
-  }
-
-  Future<void> refresh() async {
-    if (refreshing || sending) return;
-    refreshing = true;
-    try {
-      final rows = await load();
-      if (mounted && !sending) setState(() => posts = Future.value(rows));
-    } catch (_) {
-      // Keep the visible messages while a background refresh is unavailable.
-    } finally {
-      refreshing = false;
-    }
-  }
 
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    for (var i = 3; i > 0; i--) {
-      addLine(now.subtract(interval * i));
-    }
-    conversationTimer = Timer.periodic(interval, (_) {
-      setState(() => addLine(DateTime.now()));
-    });
-    refreshTimer = Timer.periodic(
-        const Duration(seconds: 12), (_) => unawaited(refresh()));
+    widget.session.start();
   }
 
   @override
   void dispose() {
-    conversationTimer?.cancel();
-    refreshTimer?.cancel();
     ctrl.dispose();
     super.dispose();
   }
 
-  Future<void> send() async {
-    final content = ctrl.text.trim();
-    if (sending || content.isEmpty) return;
-    final user = sb.auth.currentUser;
-    if (user == null) {
-      toast(context, 'Masuk kembali untuk mengirim kiriman.');
-      return;
-    }
-    final request = pendingPost?.content == content
-        ? pendingPost!
-        : (id: const Uuid().v4(), content: content);
-    pendingPost = request;
-    setState(() => sending = true);
-    try {
-      try {
-        await sb
-            .from('mobile_posts')
-            .insert({
-              'id': request.id,
-              'user_id': user.id,
-              'content': content,
-            })
-            .select('id')
-            .single();
-      } catch (_) {
-        // A lost response can happen after the insert has committed.
-        final saved = await sb
-            .from('mobile_posts')
-            .select('id')
-            .eq('id', request.id)
-            .eq('user_id', user.id)
-            .maybeSingle();
-        if (saved == null) rethrow;
-      }
-      pendingPost = null;
-      if (!mounted) return;
-      if (ctrl.text.trim() == content) ctrl.clear();
-      setState(() => posts = load());
-    } on PostgrestException catch (error) {
-      if (!mounted) return;
-      toast(
-        context,
-        error.code == '42501'
-            ? 'Sesi tidak memiliki akses untuk mengirim kiriman. Masuk kembali.'
-            : 'Kiriman belum terkonfirmasi. Ketuk Kirim untuk memeriksa ulang.',
-      );
-    } catch (_) {
-      if (mounted) {
-        toast(context,
-            'Kiriman belum terkonfirmasi. Ketuk Kirim untuk memeriksa ulang.');
-      }
-    } finally {
-      if (mounted) setState(() => sending = false);
-    }
+  void send() {
+    final message = ctrl.text.trim();
+    if (message.isEmpty) return;
+    widget.session.send(message);
+    ctrl.clear();
   }
 
   @override
   Widget build(BuildContext context) => Column(
         children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text('Simulasi forum. Pesan hanya tampil di sesi ini.'),
+          ),
           Expanded(
-            child: FutureBuilder<List<dynamic>>(
-              future: posts,
-              builder: (context, snapshot) {
-                final ownId =
-                    widget.loadPosts == null ? sb.auth.currentUser?.id : null;
-                final entries = <_ForumEntry>[
-                  ...conversation,
-                  for (final row in snapshot.data ?? const [])
-                    (
-                      author: row['profiles']?['name'] as String? ?? 'Anonim',
-                      text: row['content'] as String,
-                      time: DateTime.tryParse(
-                              row['created_at'] as String? ?? '') ??
-                          DateTime.utc(1970),
-                      own: ownId != null && row['user_id'] == ownId,
-                    ),
-                ]..sort((a, b) => b.time.compareTo(a.time));
-                return Column(
-                  children: [
-                    if (snapshot.hasError)
-                      LoadError(onRetry: () => setState(() => posts = load())),
-                    Expanded(
-                      child: RefreshIndicator(
-                        onRefresh: refresh,
-                        child: ListView.builder(
-                          reverse: true,
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.all(12),
-                          itemCount: entries.length,
-                          itemBuilder: (context, index) {
-                            final entry = entries[index];
-                            return _ForumMessage(entry: entry);
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
+            child: ListenableBuilder(
+              listenable: widget.session,
+              builder: (context, _) {
+                final entries = widget.session._entries;
+                if (entries.isEmpty) {
+                  return const Center(child: Text('Belum ada pesan.'));
+                }
+                return ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.all(12),
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) =>
+                      _ForumMessage(entry: entries[entries.length - 1 - index]),
                 );
               },
             ),
@@ -605,18 +517,22 @@ class _CommunityPageState extends State<CommunityPage> {
               child: Row(
                 children: [
                   Expanded(
-                      child: TextField(
-                    controller: ctrl,
-                    minLines: 1,
-                    maxLines: 4,
-                    maxLength: 2000,
-                    decoration: const InputDecoration(
-                        labelText: 'Tulis di forum', counterText: ''),
-                  )),
+                    child: TextField(
+                      controller: ctrl,
+                      minLines: 1,
+                      maxLines: 4,
+                      maxLength: 2000,
+                      decoration: const InputDecoration(
+                        labelText: 'Tulis di forum',
+                        counterText: '',
+                      ),
+                    ),
+                  ),
                   IconButton(
-                      tooltip: 'Kirim',
-                      onPressed: sending ? null : send,
-                      icon: const Icon(Icons.send)),
+                    tooltip: 'Kirim',
+                    onPressed: send,
+                    icon: const Icon(Icons.send),
+                  ),
                 ],
               ),
             ),
