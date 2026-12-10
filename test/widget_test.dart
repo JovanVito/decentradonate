@@ -1,3 +1,4 @@
+import 'package:donasi_transparan/brand_motion.dart';
 import 'package:donasi_transparan/local_notes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -71,7 +72,7 @@ void main() {
 
   testWidgets('Notes page validates, saves, reloads, and deletes a note', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: LocalNotesPage()));
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(BrandLoading), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.text('Belum ada catatan'), findsOneWidget);
 
@@ -135,11 +136,11 @@ void main() {
 
   testWidgets('Top up requires selecting one of the three demo methods', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: TopupMethodPage(amount: 50000)));
-    final confirm = find.widgetWithText(FilledButton, 'Tambah saldo');
+    final confirm = find.widgetWithText(FilledButton, 'Lanjut ke instruksi');
     expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
     expect(find.text('QRIS'), findsOneWidget);
     expect(find.text('Transfer bank'), findsOneWidget);
-    await tester.tap(find.text('E-wallet'));
+    await tester.tap(find.text('QRIS'));
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
   });
@@ -168,7 +169,7 @@ void main() {
     expect(find.text('Rp 100.000'), findsOneWidget);
     await tester.tap(find.text('Rp 25.000'));
     await tester.pump();
-    expect(find.text('Donasi Rp 25.000'), findsOneWidget);
+    expect(find.text('Total donasi: Rp 25.000'), findsOneWidget);
     await tester.tap(find.text('Nominal lain'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '4999');
@@ -176,7 +177,7 @@ void main() {
     expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
     await tester.enterText(find.byType(TextField), '12500');
     await tester.pump();
-    expect(find.text('Donasi Rp 12.500'), findsOneWidget);
+    expect(find.text('Total donasi: Rp 12.500'), findsOneWidget);
   });
 
   testWidgets('Recovery form validates password length and confirmation', (tester) async {

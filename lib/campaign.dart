@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'campaign_ai_draft.dart';
 import 'main.dart';
 import 'donation_amount.dart';
 import 'impact_theme.dart';
@@ -428,7 +429,10 @@ class _CampaignCover extends StatelessWidget {
 }
 
 class CreateCampaign extends StatefulWidget {
-  const CreateCampaign({super.key});
+  const CreateCampaign({super.key, this.generateDraft});
+
+  final CampaignDraftGenerator? generateDraft;
+
   @override
   State<CreateCampaign> createState() => _CreateCampaignState();
 }
@@ -481,16 +485,40 @@ class _CreateCampaignState extends State<CreateCampaign> {
     }
   }
 
+  void _disposeAllocationRows(List<List<TextEditingController>> targetRows) {
+    for (final row in targetRows) {
+      for (final controller in row) {
+        controller.dispose();
+      }
+    }
+  }
+
+  void _applyAiDraft(CampaignDraft draft) {
+    final oldRows = List<List<TextEditingController>>.from(rows);
+    setState(() {
+      title.text = draft.title;
+      desc.text = draft.description;
+      target.text = '${draft.target}';
+      rows
+        ..clear()
+        ..addAll([
+          for (final item in draft.allocations)
+            [
+              TextEditingController(text: item.label),
+              TextEditingController(text: '${item.amount}'),
+            ],
+        ]);
+    });
+    _disposeAllocationRows(oldRows);
+    toast(context, 'Draf kampanye dari AI diterapkan.');
+  }
+
   @override
   void dispose() {
     title.dispose();
     desc.dispose();
     target.dispose();
-    for (final row in rows) {
-      for (final controller in row) {
-        controller.dispose();
-      }
-    }
+    _disposeAllocationRows(rows);
     super.dispose();
   }
 
@@ -586,6 +614,13 @@ class _CreateCampaignState extends State<CreateCampaign> {
                       child: const Text('Hapus foto'),
                     ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              CampaignAiDraftCard(
+                readTargetRp: () => int.tryParse(target.text.trim()),
+                onApplyDraft: _applyAiDraft,
+                generateDraft: widget.generateDraft,
+                disabled: saving || pickingPhoto,
               ),
               const SizedBox(height: 12),
               ImpactPanel(

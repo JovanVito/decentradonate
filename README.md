@@ -114,6 +114,17 @@ flutter build apk --release --dart-define-from-file=supabase-config.json
 
 Jangan masukkan `service_role` key ke aplikasi Flutter. Gunakan hanya publishable key.
 
+### Edge Function Gemini AI (`gemini-campaign-draft`)
+
+Fitur **Asisten Draf AI (Gemini)** pada halaman Buat Campaign memanggil Supabase Edge Function `supabase/functions/gemini-campaign-draft/index.ts` (menggunakan API GenerateContent dan model `gemini-3.5-flash-lite` dengan JSON structured output) agar `GEMINI_API_KEY` tetap aman di server:
+
+```bash
+supabase secrets set GEMINI_API_KEY=<kunci_gemini_anda>
+supabase functions deploy gemini-campaign-draft --no-verify-jwt
+```
+
+Edge Function memvalidasi token pengguna melalui Supabase Auth dan hanya menerima akun dalam mode Penggalang Dana.
+
 Di Dashboard Supabase, buka **Authentication → URL Configuration** dan tambahkan
 `com.donasitransparan.mobile://auth-callback` ke **Redirect URLs**. Buka tautan
 konfirmasi dari email di ponsel yang dipakai untuk mendaftar agar sesi dapat
