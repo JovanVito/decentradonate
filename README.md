@@ -114,6 +114,15 @@ flutter build apk --release --dart-define-from-file=supabase-config.json
 
 Jangan masukkan `service_role` key ke aplikasi Flutter. Gunakan hanya publishable key.
 
+### Top up dengan Midtrans Sandbox
+
+1. Daftar di [Dashboard Midtrans](https://dashboard.midtrans.com/). Pilih **Sandbox** dan buka **Settings → Access Keys**.
+2. Simpan **Sandbox Server Key** hanya di **Supabase → Edge Functions → Secrets** dengan nama `MIDTRANS_SANDBOX_SERVER_KEY`.
+3. Terapkan migrasi `20261218120000_mobile_midtrans_topup.sql` dan deploy fungsi `midtrans-topup` dengan `--no-verify-jwt`. Fungsi memvalidasi sesi Supabase serta kepemilikan order di dalam handler.
+4. Pilih nominal di **Top up**, buat pembayaran uji, dan buka checkout Midtrans. Selesaikan transaksi dengan [simulator Sandbox](https://docs.midtrans.com/docs/testing-payment-on-sandbox), kembali ke aplikasi, lalu ketuk **Cek status pembayaran**.
+
+Saldo bertambah setelah backend menerima status sukses dari API Midtrans dan mencocokkan ID order, nominal, serta mata uang. Jika aplikasi ditutup, pembayaran yang masih menunggu bisa dibuka kembali dari halaman **Top up**. Mode ini memakai pembayaran uji dan saldo aplikasi.
+
 ### Edge Function Gemini AI (`gemini-campaign-draft`)
 
 Fitur **Asisten Draf AI (Gemini)** pada halaman Buat Campaign memanggil Supabase Edge Function `supabase/functions/gemini-campaign-draft/index.ts` (menggunakan API GenerateContent dan model `gemini-3.5-flash-lite` dengan JSON structured output) agar `GEMINI_API_KEY` tetap aman di server:

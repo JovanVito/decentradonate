@@ -1,10 +1,10 @@
-import 'dart:math';
-import 'package:qr/qr.dart';
 import 'brand_motion.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'forum_conversations.dart';
 import 'main.dart';
@@ -199,13 +199,41 @@ class _WalletPageState extends State<WalletPage> {
       );
 }
 
-class TopupPage extends StatelessWidget {
+class TopupPage extends StatefulWidget {
   const TopupPage({super.key});
 
   static Future<bool?> open(BuildContext context) =>
       Navigator.of(context).push<bool>(
         MaterialPageRoute(builder: (_) => const TopupPage()),
       );
+
+  @override
+  State<TopupPage> createState() => _TopupPageState();
+}
+
+class _TopupPageState extends State<TopupPage> {
+  late var orders = loadOrders();
+
+  Future<List<Map<String, dynamic>>> loadOrders() => sb
+      .from('mobile_topup_orders')
+      .select('id, amount, status, checkout_url')
+      .eq('user_id', sb.auth.currentUser!.id)
+      .eq('status', 'pending')
+      .order('created_at', ascending: false)
+      .limit(20);
+
+  Future<void> openPayment(int amount, {Map<String, dynamic>? order}) async {
+    final added = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+          builder: (_) => MidtransTopupPage(amount: amount, order: order)),
+    );
+    if (!mounted) return;
+    if (added == true) {
+      Navigator.pop(context, true);
+    } else {
+      setState(() => orders = loadOrders());
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -220,7 +248,7 @@ class TopupPage extends StatelessWidget {
                     style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 8),
                 const Text(
-                    'Saldo hanya berlaku di DecentraDonate. Tidak perlu transfer uang.'),
+                    'Pembayaran uji Midtrans Sandbox. Saldo berlaku di DecentraDonate.'),
               ],
             ),
             const SizedBox(height: 16),
@@ -228,272 +256,149 @@ class TopupPage extends StatelessWidget {
               ListTile(
                 title: Text(rp(amount)),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () async {
-                  final added = await Navigator.of(context).push<bool>(
-                    MaterialPageRoute(
-                        builder: (_) => TopupMethodPage(amount: amount)),
-                  );
-                  if (context.mounted && added == true)
-                    Navigator.of(context).pop(true);
-                },
+                onTap: () => openPayment(amount),
               ),
+            FutureBuilder(
+              future: orders,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return TextButton(
+                    onPressed: () => setState(() => orders = loadOrders()),
+                    child: const Text('Muat ulang top up tertunda'),
+                  );
+                }
+                final pending = snapshot.data ?? const <Map<String, dynamic>>[];
+                if (pending.isEmpty) return const SizedBox.shrink();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Divider(),
+                    const Text('Top up tertunda'),
+                    for (final order in pending)
+                      ListTile(
+                        title: Text(rp(order['amount'])),
+                        subtitle: Text(order['id'] as String),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () =>
+                            openPayment(order['amount'] as int, order: order),
+                      ),
+                  ],
+                );
+              },
+            ),
           ],
         ),
       );
 }
 
-enum TopupMethod {
-  qris('QRIS', Icons.qr_code_2),
-  bank('Transfer bank', Icons.account_balance),
-  wallet('E-wallet', Icons.account_balance_wallet);
-
-  const TopupMethod(this.label, this.icon);
-  final String label;
-  final IconData icon;
-}
-
-class TopupMethodPage extends StatefulWidget {
-  const TopupMethodPage({super.key, required this.amount});
+class MidtransTopupPage extends StatefulWidget {
+  const MidtransTopupPage({super.key, required this.amount, this.order});
 
   final int amount;
+  final Map<String, dynamic>? order;
 
   @override
-  State<TopupMethodPage> createState() => _TopupMethodPageState();
+  State<MidtransTopupPage> createState() => _MidtransTopupPageState();
 }
 
-class _TopupMethodPageState extends State<TopupMethodPage> {
-  TopupMethod? method;
-  String? provider;
-  bool instructions = false;
-  bool submitting = false;
-  bool completed = false;
-  String? error;
-  Timer? ticker;
-  final clock = Stopwatch();
-  int seconds = 60;
-  QrImage? qr;
+class _MidtransTopupPageState extends State<MidtransTopupPage> {
+  late var order = widget.order;
+  bool busy = false;
+  String? message;
 
-  void renewQr() {
-    qr = QrImage(QrCode.fromData(
-      data: 'DECENTRADONATE-CREDIT-${Random.secure().nextInt(1 << 30)}',
-      errorCorrectLevel: QrErrorCorrectLevel.M,
-    ));
-    clock
-      ..reset()
-      ..start();
-    seconds = 60;
-  }
-
-  void openInstructions() {
+  Future<void> updateOrder() async {
     setState(() {
-      instructions = true;
-      if (method == TopupMethod.qris) renewQr();
-    });
-    if (method == TopupMethod.qris) {
-      ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (submitting || completed) return;
-        setState(() {
-          seconds = 60 - clock.elapsed.inSeconds;
-          if (seconds <= 0) renewQr();
-        });
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    ticker?.cancel();
-    clock.stop();
-    super.dispose();
-  }
-
-  Future<void> confirm() async {
-    if (!instructions || submitting || completed) return;
-    if (method == TopupMethod.qris && clock.elapsed.inSeconds >= 60) {
-      setState(renewQr);
-      return;
-    }
-    setState(() {
-      submitting = true;
-      error = null;
+      busy = true;
+      message = null;
     });
     try {
-      await sb.rpc('mobile_demo_topup', params: {'p_amount': widget.amount});
+      final previous = order;
+      final result = await sb.functions.invoke('midtrans-topup',
+          body: previous == null
+              ? {'action': 'create', 'amount': widget.amount}
+              : {'action': 'check', 'id': previous['id']});
+      final updated = (result.data as Map)['order'] as Map<String, dynamic>;
       if (!mounted) return;
-      ticker?.cancel();
       setState(() {
-        submitting = false;
-        completed = true;
+        order = updated;
+        if (previous != null && updated['status'] == 'pending') {
+          message =
+              'Pembayaran belum terkonfirmasi. Periksa kembali setelah menyelesaikan pembayaran uji.';
+        }
       });
+    } on FunctionException catch (error) {
+      if (!mounted) return;
+      final details = error.details;
+      setState(() => message = details is Map && details['error'] is String
+          ? details['error'] as String
+          : 'Layanan Midtrans belum dapat diakses.');
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        submitting = false;
-        error =
-            'Konfirmasi saldo gagal diterima. Periksa riwayat dompet sebelum mengulang.';
-      });
+      if (mounted)
+        setState(() => message = 'Top up belum bisa diproses. Coba lagi.');
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<void> openCheckout() async {
+    final uri = Uri.tryParse(order?['checkout_url'] as String? ?? '');
+    try {
+      if (uri != null &&
+          uri.scheme == 'https' &&
+          uri.host == 'app.sandbox.midtrans.com' &&
+          await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Show the same fallback for an unavailable browser or invalid link.
+    }
+    if (mounted)
+      setState(() => message = 'Halaman Midtrans tidak dapat dibuka.');
   }
 
   @override
   Widget build(BuildContext context) {
-    final providers = switch (method) {
-      TopupMethod.bank => ['BCA', 'BNI', 'Mandiri', 'BRI'],
-      TopupMethod.wallet => ['OVO', 'GoPay', 'DANA', 'ShopeePay'],
-      _ => <String>[],
-    };
+    final status = order?['status'];
     return PopScope(
-      canPop: !submitting && !completed,
+      canPop: !busy && status != 'credited',
       child: Scaffold(
-        appBar: AppBar(
-            title: Text(instructions ? 'Konfirmasi top up' : 'Metode top up')),
-        body: AnimatedSwitcher(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 220),
-          child: submitting
-              ? const Center(
-                  child: BrandLoading(label: 'Memproses top up', size: 120))
-              : ListView(
-                  key: ValueKey((instructions, completed)),
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
-                  children: [
-                    Text(
-                      completed
-                          ? 'Top up berhasil'
-                          : instructions
-                              ? 'Langkah 3 dari 3'
-                              : 'Langkah 2 dari 3',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(rp(widget.amount),
-                        style: Theme.of(context).textTheme.headlineMedium),
-                    const SizedBox(height: 12),
-                    const Text(
-                        'Saldo hanya berlaku di DecentraDonate. Tidak perlu transfer uang.'),
-                    const SizedBox(height: 20),
-                    if (completed) ...[
-                      const Icon(Icons.check_circle,
-                          size: 72, color: ImpactTheme.emerald),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: () => Navigator.of(context).pop(true),
-                        child: const Text('Selesai'),
-                      ),
-                    ] else if (!instructions) ...[
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          for (final option in TopupMethod.values)
-                            ChoiceChip(
-                              avatar: Icon(option.icon),
-                              label: Text(option.label),
-                              selected: method == option,
-                              onSelected: (_) => setState(() {
-                                method = option;
-                                provider = null;
-                              }),
-                            ),
-                        ],
-                      ),
-                      if (providers.isNotEmpty)
-                        DropdownButtonFormField<String>(
-                          key: ValueKey(method),
-                          initialValue: provider,
-                          decoration: const InputDecoration(
-                              labelText: 'Pilih penyedia'),
-                          items: [
-                            for (final item in providers)
-                              DropdownMenuItem(
-                                value: item,
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 15,
-                                      backgroundColor: ImpactTheme.mint,
-                                      child: Text(item.substring(0, 1),
-                                          style: const TextStyle(
-                                              fontWeight: FontWeight.bold)),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Text(item),
-                                  ],
-                                ),
-                              ),
-                          ],
-                          onChanged: (value) =>
-                              setState(() => provider = value),
-                        ),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed:
-                            method == TopupMethod.qris || provider != null
-                                ? openInstructions
-                                : null,
-                        child: const Text('Lanjut ke instruksi'),
-                      ),
-                    ] else ...[
-                      Text(provider ?? method!.label),
-                      const Text('Menunggu konfirmasi top up'),
-                      const SizedBox(height: 12),
-                      if (qr case final QrImage code) ...[
-                        Center(
-                            child: Semantics(
-                          label: 'Kode QR referensi top up',
-                          child: CustomPaint(
-                              size: const Size.square(180),
-                              painter: _CreditQrPainter(code)),
-                        )),
-                        Text('Kode diperbarui dalam $seconds detik'),
-                        BrandProgress(
-                            value: (60 - seconds) / 60,
-                            label: 'Masa berlaku kode'),
-                      ] else
-                        Text(
-                            'Periksa nominal dan pilihan $provider, lalu konfirmasi top up.'),
-                      const SizedBox(height: 16),
-                      if (error != null)
-                        Text(error!,
-                            style: TextStyle(
-                                color: Theme.of(context).colorScheme.error)),
-                      FilledButton(
-                        onPressed: error == null ? confirm : null,
-                        child: const Text('Konfirmasi top up'),
-                      ),
-                    ],
-                  ],
-                ),
+        appBar: AppBar(title: const Text('Pembayaran Midtrans')),
+        body: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(rp(widget.amount),
+                style: Theme.of(context).textTheme.headlineMedium),
+            const SizedBox(height: 12),
+            const Text(
+                'Midtrans Sandbox menggunakan pembayaran uji tanpa transfer uang sungguhan.'),
+            const SizedBox(height: 20),
+            if (status == 'credited') ...[
+              const Text('Top up berhasil. Saldo sudah bertambah.'),
+              FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Selesai')),
+            ] else if (status == 'failed')
+              const Text(
+                  'Pembayaran kedaluwarsa atau dibatalkan. Kembali untuk membuat top up baru.')
+            else if (order != null) ...[
+              Text('Referensi: ${order!['id']}'),
+              const SizedBox(height: 12),
+              FilledButton(
+                  onPressed: busy ? null : openCheckout,
+                  child: const Text('Buka checkout Midtrans')),
+              OutlinedButton(
+                  onPressed: busy ? null : updateOrder,
+                  child: const Text('Cek status pembayaran')),
+            ] else
+              FilledButton(
+                  onPressed: busy ? null : updateOrder,
+                  child: const Text('Buat pembayaran uji')),
+            if (busy)
+              const Center(child: BrandLoading(label: 'Memeriksa Midtrans')),
+            if (message != null) Text(message!),
+          ],
         ),
       ),
     );
   }
-}
-
-class _CreditQrPainter extends CustomPainter {
-  const _CreditQrPainter(this.code);
-  final QrImage code;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = Colors.white;
-    canvas.drawRect(Offset.zero & size, paint);
-    paint.color = Colors.black;
-    final unit = (size.shortestSide / (code.moduleCount + 8)).floorToDouble();
-    final offset = (size.shortestSide - code.moduleCount * unit) / 2;
-    for (var row = 0; row < code.moduleCount; row++) {
-      for (var col = 0; col < code.moduleCount; col++) {
-        if (code.isDark(row, col)) {
-          canvas.drawRect(
-              Rect.fromLTWH(
-                  offset + col * unit, offset + row * unit, unit, unit),
-              paint);
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_CreditQrPainter oldDelegate) => oldDelegate.code != code;
 }
 
 typedef _ForumEntry = ({String author, String text, DateTime time, bool own});

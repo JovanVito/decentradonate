@@ -150,17 +150,20 @@ void main() {
     }
   });
 
-  testWidgets('Top up requires selecting one of the three methods',
+  testWidgets('Midtrans top up separates checkout from status confirmation',
       (tester) async {
     await tester
-        .pumpWidget(const MaterialApp(home: TopupMethodPage(amount: 50000)));
-    final confirm = find.widgetWithText(FilledButton, 'Lanjut ke instruksi');
-    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
-    expect(find.text('QRIS'), findsOneWidget);
-    expect(find.text('Transfer bank'), findsOneWidget);
-    await tester.tap(find.text('QRIS'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+        .pumpWidget(const MaterialApp(home: MidtransTopupPage(amount: 50000)));
+    expect(find.text('Buat pembayaran uji'), findsOneWidget);
+    expect(find.text('Cek status pembayaran'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const MaterialApp(
+        home: MidtransTopupPage(
+      amount: 50000,
+      order: {'id': 'reference', 'status': 'pending'},
+    )));
+    expect(find.text('Buka checkout Midtrans'), findsOneWidget);
+    expect(find.text('Cek status pembayaran'), findsOneWidget);
   });
 
   testWidgets('Campaign progress shows small contributions and updates its bar',
