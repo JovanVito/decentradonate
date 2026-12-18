@@ -25,7 +25,7 @@ Deno.serve(async (req) => {
 
     const input = await req.json().catch(() => null);
     if (!input || typeof input !== "object") return json(400, { error: "Permintaan tidak valid." });
-    const key = Deno.env.get("MIDTRANS_SANDBOX_SERVER_KEY");
+    const key = Deno.env.get("MIDTRANS_SANDBOX_SERVER_KEY")?.trim();
     if (!key) return json(503, { error: "Midtrans Sandbox belum dikonfigurasi." });
     const headers = {
       Authorization: "Basic " + btoa(key + ":"),
@@ -41,6 +41,9 @@ Deno.serve(async (req) => {
       });
       if (!response.ok) {
         console.error("Snap create status", response.status);
+        if (response.status === 403 || response.status === 401) {
+          return json(502, { error: `Midtrans Sandbox menolak akses checkout (${response.status}). Hubungi pengelola aplikasi. Saldo tidak berubah.` });
+        }
         return json(502, { error: "Midtrans tidak dapat membuat pembayaran. Coba lagi." });
       }
       const payment = await response.json();
@@ -73,7 +76,10 @@ Deno.serve(async (req) => {
     if (response.status === 404 || String(status.status_code) === "404") {
       return json(200, { order });
     }
-    if (!response.ok) return json(502, { error: "Status pembayaran belum bisa diperiksa." });
+    if (!response.ok || !["200", "201", "202"].includes(String(status.status_code))) {
+      console.error("Midtrans status lookup failed", response.status);
+      return json(502, { error: "Status belum dapat diperiksa. Cek kembali pesanan ini tanpa membuat pembayaran baru." });
+    }
     const paid = status.transaction_status === "settlement" ||
       (status.transaction_status === "capture" && status.fraud_status === "accept");
     if (paid) {
@@ -81,8 +87,8 @@ Deno.serve(async (req) => {
           Number(status.gross_amount) !== order.amount) {
         return json(409, { error: "Data pembayaran tidak cocok dengan pesanan." });
       }
-      const { error: creditError } = await admin.rpc("mobile_credit_midtrans_topup", { p_order: order.id });
-      if (creditError) throw creditError;
+      const { data: result, error: creditError } = await admin.rpc("mobile_credit_midtrans_topup", { p_order: order.id });
+      if (creditError || result !== "credited") throw creditError ?? new Error("Credit not confirmed");
       return json(200, { order: { ...order, status: "credited" } });
     }
     if (["deny", "cancel", "expire", "failure"].includes(status.transaction_status)) {

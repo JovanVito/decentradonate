@@ -301,12 +301,35 @@ class MidtransTopupPage extends StatefulWidget {
   State<MidtransTopupPage> createState() => _MidtransTopupPageState();
 }
 
-class _MidtransTopupPageState extends State<MidtransTopupPage> {
+class _MidtransTopupPageState extends State<MidtransTopupPage>
+    with WidgetsBindingObserver {
+  bool waitingForCheckout = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && waitingForCheckout) {
+      waitingForCheckout = false;
+      if (order?['status'] == 'pending') unawaited(updateOrder());
+    }
+  }
   late var order = widget.order;
   bool busy = false;
   String? message;
 
   Future<void> updateOrder() async {
+    if (busy) return;
     setState(() {
       busy = true;
       message = null;
@@ -341,6 +364,7 @@ class _MidtransTopupPageState extends State<MidtransTopupPage> {
   }
 
   Future<void> openCheckout() async {
+    waitingForCheckout = true;
     final uri = Uri.tryParse(order?['checkout_url'] as String? ?? '');
     try {
       if (uri != null &&
@@ -350,6 +374,7 @@ class _MidtransTopupPageState extends State<MidtransTopupPage> {
     } catch (_) {
       // Show the same fallback for an unavailable browser or invalid link.
     }
+    waitingForCheckout = false;
     if (mounted)
       setState(() => message = 'Halaman Midtrans tidak dapat dibuka.');
   }

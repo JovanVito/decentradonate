@@ -166,6 +166,22 @@ void main() {
     expect(find.text('Cek status pembayaran'), findsOneWidget);
   });
 
+  for (final status in ['failed', 'credited']) {
+    testWidgets('Midtrans $status cannot start another charge', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: MidtransTopupPage(
+          amount: 10000,
+          order: {'id': 'test', 'status': status},
+        ),
+      ));
+      expect(find.text('Buka checkout Midtrans'), findsNothing);
+      expect(find.text('Buat pembayaran uji'), findsNothing);
+      expect(find.text('Cek status pembayaran'), findsNothing);
+      expect(find.text('Selesai'),
+          status == 'credited' ? findsOneWidget : findsNothing);
+    });
+  }
+
   testWidgets('Campaign progress shows small contributions and updates its bar',
       (tester) async {
     Widget progress(num collected) => MaterialApp(
